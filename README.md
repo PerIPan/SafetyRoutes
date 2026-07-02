@@ -164,6 +164,13 @@ different confidence level:
   (open folder listings), `robots` (robots.txt disclosure), and `humble` (HTTP security
   headers) — plus the targeted `nuclei -as` vulnerability scan above. Brute-forcers and active
   injectors stay **off** (see *"What we scan — and what we don't"*).
+- **Honest coverage — no false all-clear.** The vuln scan reports an explicit run state, so a scan
+  that couldn't actually test the site never reads as "no issues." If the site is **unreachable**,
+  **blocked** (a firewall/anti-bot refuses the scanner — common on small hosts; the site can look
+  fine in a browser while still blocking us), or can't be **fingerprinted**, the report says so in
+  plain language and marks it *not a clean bill of health*. Every report also ends with a
+  **"What we checked"** summary — the checks that ran per source, plus the software the website scan
+  fingerprinted (e.g. WordPress, PHP).
 
 ### 3. Server packages (Trivy)
 
@@ -205,8 +212,8 @@ flowchart TD
     B --> O["Other software — type product + version"]
     W --> W2["Artemis hygiene + decoupled nuclei -as: fingerprint, test known issues"]
     P --> P2["Read Trivy by PURL: installed + fixed version + CVE"]
-    O --> O2["Match product + version in MITRE Explorer Applications"]
-    W2 --> X["Enrich + prioritize in MITRE Explorer<br/>CVEs, KEV/EPSS, plain language"]
+    O --> O2["Match product + version in mitre-explorer.org Applications"]
+    W2 --> X["Enrich + prioritize in mitre-explorer.org<br/>CVEs, KEV/EPSS, plain language"]
     P2 --> X
     O2 --> X
     X --> R["One report, source-tagged<br/>Confirmed (Website, Server) · Advisory (Other) · No issue"]

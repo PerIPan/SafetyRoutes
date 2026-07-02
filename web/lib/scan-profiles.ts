@@ -24,14 +24,14 @@ export const SCAN_PROFILE_META: ScanProfileMeta[] = [
   {
     key: 'standard',
     label: 'Standard',
-    blurb: 'Essentials, plus email & DNS hygiene checks.',
+    blurb: 'Essentials, plus email (SPF/DMARC) and a domain-expiry warning.',
     best: 'The right choice for most organizations.',
     speed: 'Medium',
   },
   {
     key: 'thorough',
     label: 'Thorough',
-    blurb: 'Standard, plus extra DNS and domain-expiry checks. Most complete.',
+    blurb: 'Standard, plus deeper DNS checks (zone transfer, dangling records). Most complete.',
     best: 'When you want the most complete picture and don’t mind waiting.',
     speed: 'Slowest',
   },
