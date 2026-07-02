@@ -90,6 +90,9 @@ export async function runManualTier(
   }
 
   await replaceSourceFindings(scanId, 'other', out);
-  await setSourceStatus(scanId, 'other', { status: 'done', count: out.length });
+  await setSourceStatus(scanId, 'other', {
+    status: 'done', count: out.length,
+    ran: ['Declared software matched to known CVEs (MITRE Explorer)'],
+  });
   return { count: out.length };
 }

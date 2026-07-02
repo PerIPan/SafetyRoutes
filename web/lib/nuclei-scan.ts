@@ -33,9 +33,56 @@ export interface NucleiHit {
 }
 
 export interface NucleiResult {
-  status: 'ran' | 'error' | 'timeout' | 'unreachable';
+  // ran = genuinely tested; unreachable = no HTTP response either scheme; blocked = the scanner's
+  // connection was refused/timed out (firewall/anti-bot); no_fingerprint = reachable but no software
+  // identified, so no templates ran; timeout/error = the run didn't finish.
+  status: 'ran' | 'error' | 'timeout' | 'unreachable' | 'blocked' | 'no_fingerprint';
   hits: NucleiHit[];
   scheme: 'https' | 'http' | null; // which scheme we actually scanned
+  technologies: string[]; // software the fingerprint identified (wappalyzer), e.g. ["wordpress","php"]
+}
+
+// nuclei's `-as` writes two reliable PER-TARGET lines to STDERR (verified against nuclei v3.9.0):
+//   "Found N tags and M matches on detection templates on <url>"   — N>0 = software fingerprinted
+//   "Skipped <host:port> from target list as found unresponsive permanently"  — the PRIMARY target
+//     couldn't be reached (blocked/refused).
+// These are the trustworthy signals. The incidental "connection refused" lines nuclei logs while
+// probing extra ports/paths fire on healthy sites too, so we deliberately DON'T key off them —
+// only whether the primary target itself was fingerprinted or skipped.
+const FINGERPRINT = /Found (\d+) tags and \d+ matches on detection templates/i;
+const skipRe = (authority: string) =>
+  new RegExp(
+    `Skipped ${authority.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} from target list as found unresponsive`,
+    'i',
+  );
+
+/** Per-invocation signals the status decision is made from. */
+export interface NucleiRunSignal {
+  completed: boolean; // exited normally (not killed by the timeout)
+  timedOut: boolean; // killed by the spawn timeout
+  // tags from "Found N tags…" for the primary target: >0 = fingerprinted, 0 = reached but nothing
+  // identified, null = the line never appeared (nuclei never got that far).
+  fingerprintTags: number | null;
+  primaryUnreachable: boolean; // the PRIMARY target host:port was skipped as unresponsive
+}
+
+/** Decide the overall scan status from the per-invocation signals + total hits. Pure and testable.
+ *  Only the `-as` run (runs[0]) fingerprints. Priority: a hit or a real fingerprint = genuinely ran;
+ *  primary target unreachable = blocked; reached-but-nothing-identified = no_fingerprint; else timed
+ *  out / errored. A site with real tags never flips to blocked over incidental closed-port probes. */
+export function decideNucleiStatus(runs: NucleiRunSignal[], hitCount: number): NucleiResult['status'] {
+  if (hitCount > 0) return 'ran';
+  const as = runs[0];
+  if (!as) {
+    if (runs.some((r) => r.completed)) return 'ran';
+    if (runs.some((r) => r.timedOut)) return 'timeout';
+    return 'error';
+  }
+  if ((as.fingerprintTags ?? 0) > 0) return 'ran'; // software identified → genuinely tested
+  if (as.primaryUnreachable) return 'blocked'; // nuclei couldn't reach the primary target
+  if (as.fingerprintTags === 0) return 'no_fingerprint'; // reached, but no software identified
+  if (as.timedOut) return 'timeout';
+  return 'error'; // the `-as` run never reported a fingerprint (crashed / unexpected)
 }
 
 // Pure "technology X is present" detections — noise for a plain-language report. We keep
@@ -90,17 +137,36 @@ async function resolveTargetUrl(domain: string): Promise<string | null> {
   return null;
 }
 
-interface OneRun {
+interface OneRun extends NucleiRunSignal {
   hits: NucleiHit[];
-  completed: boolean; // exited normally (not killed by the timeout)
-  timedOut: boolean;
+  technologies: string[]; // wappalyzer tech-detect matches (from the `-as` run only)
 }
 
-/** Run one nuclei invocation (docker exec) and parse its JSONL output. */
-function runOneNuclei(args: string[], timeoutMs: number): Promise<OneRun> {
+// nuclei's wappalyzer template emits one JSON line per detected technology: {"template-id":"tech-detect",
+// "matcher-name":"wordpress", …}. We collect matcher-name for the report's fingerprint.
+function parseTech(line: string): string | null {
+  try {
+    const j = JSON.parse(line) as Record<string, unknown>;
+    const id = String(j['template-id'] ?? j.template ?? '');
+    if (!/tech-detect|wappalyzer|technolog/i.test(id)) return null;
+    const name = String(j['matcher-name'] ?? '').trim() || id.replace(/-detect$/, '').trim();
+    return name || null;
+  } catch {
+    return null;
+  }
+}
+
+/** Run one nuclei invocation (docker exec) and parse its JSONL stdout + diagnostic stderr.
+ *  `primaryAuthority` (host:port of the target) lets us detect when the primary target itself was
+ *  skipped as unresponsive, vs. the incidental closed-port probes nuclei logs on every scan. */
+function runOneNuclei(args: string[], timeoutMs: number, primaryAuthority: string): Promise<OneRun> {
   return new Promise((resolve) => {
     let out = '';
+    let err = '';
     let settled = false;
+    const fail = (): OneRun => ({
+      hits: [], technologies: [], completed: false, timedOut: false, fingerprintTags: null, primaryUnreachable: false,
+    });
     const done = (r: OneRun) => {
       if (!settled) {
         settled = true;
@@ -111,12 +177,15 @@ function runOneNuclei(args: string[], timeoutMs: number): Promise<OneRun> {
     try {
       child = spawn(DOCKER_BIN, ['exec', NUCLEI_CONTAINER, 'nuclei', ...args], { timeout: timeoutMs });
     } catch {
-      return done({ hits: [], completed: false, timedOut: false });
+      return done(fail());
     }
     child.stdout.on('data', (d: Buffer) => {
       out += d.toString();
     });
-    child.on('error', () => done({ hits: [], completed: false, timedOut: false }));
+    child.stderr.on('data', (d: Buffer) => {
+      err += d.toString();
+    });
+    child.on('error', () => done(fail()));
     child.on('close', (_code: number | null, signal: NodeJS.Signals | null) => {
       const seen = new Set<string>();
       const hits = out
@@ -126,8 +195,19 @@ function runOneNuclei(args: string[], timeoutMs: number): Promise<OneRun> {
         .map(parseHit)
         .filter((h): h is NucleiHit => !!h && h.templateId.length > 0 && !NOISE.test(h.templateId))
         .filter((h) => (seen.has(h.templateId) ? false : (seen.add(h.templateId), true)));
+      const technologies = [
+        ...new Set(out.split('\n').map((l) => l.trim()).filter(Boolean).map(parseTech).filter(Boolean) as string[]),
+      ];
+      const fp = err.match(FINGERPRINT);
       // node's spawn timeout kills the process with a signal; a clean exit has signal == null.
-      done({ hits, completed: signal == null, timedOut: signal != null });
+      done({
+        hits,
+        technologies,
+        completed: signal == null,
+        timedOut: signal != null,
+        fingerprintTags: fp ? Number(fp[1]) : null,
+        primaryUnreachable: skipRe(primaryAuthority).test(err),
+      });
     });
   });
 }
@@ -141,10 +221,17 @@ export async function runNucleiAutomaticScan(
   const target = isInternalScanHost(domain)
     ? `http://${domain}/` // Docker-internal test target: skip the host probe, scan over http in-container
     : await resolveTargetUrl(domain);
-  if (!target) return { status: 'unreachable', hits: [], scheme: null };
+  if (!target) return { status: 'unreachable', hits: [], scheme: null, technologies: [] };
   const scheme: 'https' | 'http' = target.startsWith('https') ? 'https' : 'http';
+  // host:port of the primary target — matched against nuclei's "Skipped <authority> … unresponsive"
+  // line so a genuinely-unreachable target reads as blocked (not the incidental closed-port noise).
+  const tu = new URL(target);
+  const primaryAuthority = `${tu.hostname}:${tu.port || (scheme === 'https' ? '443' : '80')}`;
 
-  const common = ['-j', '-silent', '-no-color', '-duc', '-timeout', '10'];
+  // No -silent: nuclei's INF diagnostics (the "Found N tags…" fingerprint line and the primary-target
+  // "Skipped … unresponsive" line) go to stderr, which runOneNuclei parses to classify blocked /
+  // no_fingerprint. Results stay JSON on stdout via -j, and parseHit ignores any non-JSON line.
+  const common = ['-j', '-no-color', '-duc', '-timeout', '10'];
   const asArgs = ['-u', target, '-as', ...common, '-rate-limit', '120'];
   // Fixed overlay for the tech-agnostic gap. exposed-panels run discovery-only (no creds);
   // default-login templates (which submit a credential pair) are explicitly excluded to keep
@@ -160,8 +247,8 @@ export async function runNucleiAutomaticScan(
   ];
 
   const [asRun, overlayRun] = await Promise.all([
-    runOneNuclei(asArgs, timeoutMs),
-    runOneNuclei(overlayArgs, timeoutMs),
+    runOneNuclei(asArgs, timeoutMs, primaryAuthority),
+    runOneNuclei(overlayArgs, timeoutMs, primaryAuthority),
   ]);
 
   // union by templateId (asRun first wins)
@@ -170,10 +257,8 @@ export async function runNucleiAutomaticScan(
     seen.has(h.templateId) ? false : (seen.add(h.templateId), true),
   );
 
-  let status: NucleiResult['status'];
-  if (asRun.completed || overlayRun.completed) status = 'ran';
-  else if (asRun.timedOut || overlayRun.timedOut) status = 'timeout';
-  else status = 'error';
+  // asRun first: only the `-as` run fingerprints (the overlay uses fixed templates, no tech-detect).
+  const status = decideNucleiStatus([asRun, overlayRun], hits.length);
 
-  return { status, hits, scheme };
+  return { status, hits, scheme, technologies: asRun.technologies };
 }
