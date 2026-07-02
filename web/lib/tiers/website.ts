@@ -2,8 +2,8 @@
 // Runs async (the wizard/report poll scans.source_status.website). Degrades gracefully when
 // Artemis isn't configured/reachable.
 import {
-  artemisConfigured, startScan, waitForScan, fetchResults, fetchCoverage, LCO_MODULES,
-  type ArtemisTaskResult,
+  artemisConfigured, startScan, waitForScan, fetchResults, fetchCoverage, fetchWebappFingerprint,
+  LCO_MODULES, type ArtemisTaskResult,
 } from '../artemis';
 import { websiteTimeoutForProfile } from '../scan-profiles';
 import { plainSeverity } from '../severity';
@@ -48,6 +48,27 @@ const CHECK_LABEL: Record<string, string> = {
   dns_scanner: 'DNS records',
   dangling_dns_detector: 'DNS takeover risk',
 };
+
+/** Fold a merged technology list so a versioned tag ("WordPress:6.9.1") suppresses a bare or
+ *  differently-cased duplicate of the same product ("WordPress", "wordpress"). Artemis emits
+ *  versioned/proper-case tags; nuclei's wappalyzer emits bare lowercase — this keeps the richest. */
+function mergeFingerprint(tags: string[]): string[] {
+  const byBase = new Map<string, string>();
+  for (const raw of tags) {
+    const s = raw.trim();
+    if (!s) continue;
+    const base = s.split(':')[0].trim().toLowerCase();
+    const cur = byBase.get(base);
+    if (!cur) {
+      byBase.set(base, s);
+    } else if (s.includes(':') && !cur.includes(':')) {
+      byBase.set(base, s); // a versioned tag beats a bare one
+    } else if (!s.includes(':') && !cur.includes(':') && cur === cur.toLowerCase() && s !== s.toLowerCase()) {
+      byBase.set(base, s); // a proper-cased bare name beats an all-lowercase one
+    }
+  }
+  return [...byBase.values()];
+}
 
 // The known-vulnerability (nuclei) line for the coverage note — states plainly whether it ran.
 const NUCLEI_RUN_LABEL: Record<NucleiResult['status'], string> = {
@@ -229,6 +250,7 @@ export async function runWebsiteTier(
 
   let analysisId: string | null = null;
   let outcome: 'done' | 'timed_out' = 'done';
+  let webappTech: string[] = []; // rich fingerprint (app + versions) from Artemis webapp_identifier
   const findings: Finding[] = [];
 
   if (!internal) {
@@ -253,6 +275,10 @@ export async function runWebsiteTier(
       raw = raw.concat(await fetchResults(analysisId));
     }
     for (const f of raw.map((r) => mapResult(scanId, r))) if (f) findings.push(f);
+
+    // Rich software fingerprint (detected app + versioned tech, e.g. "WordPress:6.9.1") from the
+    // always-on webapp_identifier module — surfaced in the report's "What we checked" note.
+    webappTech = await fetchWebappFingerprint(analysisId).catch(() => []);
   }
 
   // Step 2: targeted nuclei vuln scan — `-as` (fingerprint → matching templates) + a fixed
@@ -396,9 +422,13 @@ export async function runWebsiteTier(
     ? ['Active vulnerability checks (DVWA demo)', NUCLEI_RUN_LABEL[nuclei.status]]
     : ['Software fingerprint', ...modules.map((m) => CHECK_LABEL[m] ?? m), NUCLEI_RUN_LABEL[nuclei.status]];
 
+  // Merge Artemis's rich webapp fingerprint (app + versions) with nuclei's wappalyzer tech (CDN etc.),
+  // folding bare/lowercase duplicates into the richest versioned form.
+  const fingerprint = mergeFingerprint([...webappTech, ...nuclei.technologies]);
+
   await replaceSourceFindings(scanId, 'website', findings);
   await setSourceStatus(scanId, 'website', {
-    status: outcome, count: findings.length, ran, fingerprint: nuclei.technologies,
+    status: outcome, count: findings.length, ran, fingerprint,
   });
   return { count: findings.length, status: outcome };
 }

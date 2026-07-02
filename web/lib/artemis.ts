@@ -232,3 +232,48 @@ export async function fetchCoverage(
   }
   return { total, modules: [...modules] };
 }
+
+/** Software fingerprint from the always-on `webapp_identifier` module: the detected web app plus
+ *  versioned technology tags (e.g. "WordPress:6.9.1", "PHP:8.1.34", "WooCommerce:10.7.0"). Unioned
+ *  across the analysis's target/port results; empty when nothing was identified (unknown app, the
+ *  module errored, or a WAF skipped it). Far richer than nuclei's wappalyzer for CMS + versions. */
+export async function fetchWebappFingerprint(analysisId: string): Promise<string[]> {
+  const tags = new Set<string>();
+  for (let page = 1; page <= 20; page++) {
+    const data = await api<unknown>(
+      `/api/task-results?analysis_id=${encodeURIComponent(analysisId)}&only_interesting=false&page=${page}&page_size=200`,
+    );
+    const rows: unknown[] = Array.isArray(data)
+      ? data
+      : ((data as { data?: unknown[]; results?: unknown[] })?.data ??
+         (data as { results?: unknown[] })?.results ??
+         []);
+    if (!rows.length) break;
+    for (const r of rows) {
+      if (!r || typeof r !== 'object') continue;
+      const o = r as Record<string, unknown>;
+      const rec = (o.receiver as string) ?? ((o.headers as Record<string, unknown>)?.receiver as string);
+      if (rec !== 'webapp_identifier') continue;
+      const res = o.result; // ERROR tasks put a traceback string here — object guard skips them
+      if (!res || typeof res !== 'object') continue;
+      const webapp = String((res as { webapp?: unknown }).webapp ?? '').trim();
+      const techTags = (res as { technology_tags?: unknown }).technology_tags;
+      if (Array.isArray(techTags)) {
+        for (const t of techTags) {
+          const s = String(t).trim();
+          if (s) tags.add(s);
+        }
+      }
+      // include the bare webapp name only when it isn't already covered by a versioned tag
+      if (
+        webapp &&
+        webapp.toLowerCase() !== 'unknown' &&
+        ![...tags].some((t) => t.toLowerCase().startsWith(webapp.toLowerCase()))
+      ) {
+        tags.add(webapp);
+      }
+    }
+    if (rows.length < 200) break;
+  }
+  return [...tags];
+}
