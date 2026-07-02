@@ -12,6 +12,7 @@ const ARTEMIS_TOKEN = process.env.ARTEMIS_API_TOKEN ?? '';
 // differ only in breadth. Presentation copy (labels/blurbs/help) lives in lib/scan-profiles.ts —
 // the single client-safe source of truth — so this file owns only the module mapping.
 import type { ScanProfileKey } from './scan-profiles';
+import { normalizeDomain } from './net-guard';
 
 // Core web checks — the actual point of this tier. IDs are Artemis Karton *identities* and must
 // match /api/get-modules-that-can-be-disabled exactly — note the HYPHENS in "nuclei-module" /
@@ -107,7 +108,11 @@ export async function startScan(
   // Artemis's full default profile on a transient API hiccup (security/safety).
   if (!allowed) return null;
   const enabled = modules.filter((m) => allowed.includes(m));
-  const payload: Record<string, unknown> = { targets: [domain], tag };
+  // Defensive: Artemis's /api/add rejects any target that isn't a bare host ("Invalid task:
+  // example.com/"). The domain is already canonicalized at scan creation; sanitize again here so
+  // this boundary never forwards a raw scheme/path/slash regardless of how the caller got the value.
+  const target = normalizeDomain(domain);
+  const payload: Record<string, unknown> = { targets: [target], tag };
   if (enabled.length) payload.enabled_modules = enabled;
 
   const body = await api<unknown>('/api/add', {
