@@ -158,7 +158,7 @@ export async function isDone(analysisId: string): Promise<boolean> {
 /** Poll until done (two consecutive zero-readings) or timeout. */
 export async function waitForScan(
   analysisId: string,
-  { intervalMs = 10000, timeoutMs = 20 * 60 * 1000 }: { intervalMs?: number; timeoutMs?: number } = {},
+  { intervalMs = 5000, timeoutMs = 20 * 60 * 1000 }: { intervalMs?: number; timeoutMs?: number } = {},
 ): Promise<'done' | 'timed_out'> {
   const start = Date.now();
   let zeros = 0;
