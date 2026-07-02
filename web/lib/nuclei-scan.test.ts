@@ -1,5 +1,35 @@
 import { describe, it, expect } from 'vitest';
-import { decideNucleiStatus, type NucleiRunSignal } from './nuclei-scan';
+import { decideNucleiStatus, isFingerprintNoise, type NucleiRunSignal, type NucleiHit } from './nuclei-scan';
+
+const hit = (p: Partial<NucleiHit> = {}): NucleiHit => ({
+  templateId: 't', templatePath: 'http/x/t.yaml', name: 'T', severity: 'info',
+  description: null, remediation: null, matchedAt: null, cve: null, tags: [], ...p,
+});
+
+// nuclei's `-as` runs technology/DNS-record fingerprint templates; those pure detections are
+// redundant with the software fingerprint and must not clutter the findings list as advisories.
+describe('isFingerprintNoise', () => {
+  it('drops DNS record fingerprints (discovery tag)', () => {
+    expect(isFingerprintNoise(hit({ templateId: 'caa-fingerprint', tags: ['dns', 'caa', 'discovery'] }))).toBe(true);
+    expect(isFingerprintNoise(hit({ templateId: 'nameserver-fingerprint', tags: ['dns', 'ns', 'discovery'] }))).toBe(true);
+  });
+  it('drops technology / plugin detections (tech tag)', () => {
+    expect(isFingerprintNoise(hit({ templateId: 'wordpress-woocommerce', tags: ['tech', 'wordpress'] }))).toBe(true);
+    expect(isFingerprintNoise(hit({ templateId: 'metatag-cms', tags: ['tech', 'cms', 'discovery'] }))).toBe(true);
+  });
+  it('keeps end-of-life software (eol tag or -eol id)', () => {
+    expect(isFingerprintNoise(hit({ templateId: 'php-eol', tags: ['tech', 'php', 'eol'] }))).toBe(false);
+  });
+  it('keeps anything carrying a CVE', () => {
+    expect(isFingerprintNoise(hit({ templateId: 'old-thing', tags: ['tech'], cve: 'CVE-2024-1234' }))).toBe(false);
+  });
+  it('keeps exposed panels', () => {
+    expect(isFingerprintNoise(hit({ templatePath: 'http/exposed-panels/wp-login.yaml', tags: ['panel'] }))).toBe(false);
+  });
+  it('keeps a real exposure with no discovery/tech tag', () => {
+    expect(isFingerprintNoise(hit({ templateId: 'git-config', tags: ['exposure', 'config'] }))).toBe(false);
+  });
+});
 
 const run = (p: Partial<NucleiRunSignal> = {}): NucleiRunSignal => ({
   completed: false, timedOut: false, fingerprintTags: null, primaryUnreachable: false, ...p,

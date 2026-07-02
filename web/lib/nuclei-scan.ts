@@ -30,6 +30,7 @@ export interface NucleiHit {
   remediation: string | null;
   matchedAt: string | null;
   cve: string | null;
+  tags: string[]; // nuclei template tags (lowercased) — e.g. ["tech","wordpress","discovery"]
 }
 
 export interface NucleiResult {
@@ -97,6 +98,17 @@ export function isPanelHit(h: NucleiHit): boolean {
   return h.templatePath.includes('/exposed-panels/');
 }
 
+/** A nuclei hit that only fingerprints "technology / DNS record X is present" (tagged `discovery`
+ *  or `tech`) — redundant with the software fingerprint and not an issue, so it's dropped from
+ *  findings. Genuinely actionable detections are kept: anything with a CVE, an exposed panel, or
+ *  end-of-life software (the `eol` tag / templateId, e.g. `php-eol`). */
+export function isFingerprintNoise(h: NucleiHit): boolean {
+  if (h.cve) return false; // has a CVE → a real finding
+  if (isPanelHit(h)) return false; // exposed panel → keep as an advisory
+  if (h.tags.includes('eol') || /eol/i.test(h.templateId)) return false; // end-of-life software → keep
+  return h.tags.includes('discovery') || h.tags.includes('tech');
+}
+
 function parseHit(line: string): NucleiHit | null {
   try {
     const j = JSON.parse(line) as Record<string, unknown>;
@@ -105,6 +117,12 @@ function parseHit(line: string): NucleiHit | null {
     const rawCve = cls['cve-id'];
     const cve = Array.isArray(rawCve) ? rawCve[0] : rawCve;
     const sev = String(info.severity ?? 'info').toLowerCase();
+    const rawTags = info.tags;
+    const tags = Array.isArray(rawTags)
+      ? rawTags.map((t) => String(t).toLowerCase())
+      : typeof rawTags === 'string'
+        ? rawTags.split(',').map((t) => t.trim().toLowerCase())
+        : [];
     return {
       templateId: String(j['template-id'] ?? j['templateID'] ?? ''),
       templatePath: String(j['template'] ?? j['template-path'] ?? ''),
@@ -114,6 +132,7 @@ function parseHit(line: string): NucleiHit | null {
       remediation: typeof info.remediation === 'string' ? info.remediation.trim() : null,
       matchedAt: typeof j['matched-at'] === 'string' ? (j['matched-at'] as string) : null,
       cve: cve ? String(cve).toUpperCase() : null,
+      tags,
     };
   } catch {
     return null;
@@ -194,6 +213,7 @@ function runOneNuclei(args: string[], timeoutMs: number, primaryAuthority: strin
         .filter(Boolean)
         .map(parseHit)
         .filter((h): h is NucleiHit => !!h && h.templateId.length > 0 && !NOISE.test(h.templateId))
+        .filter((h) => !isFingerprintNoise(h)) // drop pure tech/DNS fingerprint hits (kept in the fingerprint)
         .filter((h) => (seen.has(h.templateId) ? false : (seen.add(h.templateId), true)));
       const technologies = [
         ...new Set(out.split('\n').map((l) => l.trim()).filter(Boolean).map(parseTech).filter(Boolean) as string[]),
