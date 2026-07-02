@@ -93,6 +93,9 @@ export async function runPackagesTier(
   }
 
   await replaceSourceFindings(scanId, 'server', out);
-  await setSourceStatus(scanId, 'server', { status: 'done', count: out.length });
+  await setSourceStatus(scanId, 'server', {
+    status: 'done', count: out.length,
+    ran: ['Installed OS & library packages (Trivy report)'],
+  });
   return { count: out.length, parsedCount, skippedCount };
 }

@@ -40,7 +40,7 @@ describe('fallbackBusinessReport', () => {
     ];
     const r = fallbackBusinessReport(inputs(selected, { omittedCount: 3, checksCompletedCount: 5 }));
     expect(r.generatedBy).toBe('fallback');
-    expect(r.headline).toBe('1 urgent security action');
+    expect(r.headline).toBe('1 thing worth looking into first');
     expect(r.actions[0]).toBe('Patch now');            // band-ordered, not input order
     expect(r.positive).toContain('5');                  // checksCompletedCount, not selected count
     expect(r.overview).toContain('3');                  // omittedCount disclosed
@@ -49,7 +49,7 @@ describe('fallbackBusinessReport', () => {
   test('no actionable findings yields a reassuring, non-urgent report', () => {
     const r = fallbackBusinessReport(inputs([fnd({ confidence: 'no_issue', title: 'ok' })],
       { checksCompletedCount: 1 }));
-    expect(r.headline).toBe('No urgent action detected');
+    expect(r.headline).toBe('Nothing urgent to act on');
     expect(r.actions.length).toBeGreaterThan(0);
   });
 });
@@ -145,5 +145,19 @@ describe('generateBusinessReport', () => {
     const raw = { ...gemini(GOOD_BODY), modelVersion: 'gemini-3.5-flash' };
     const { model } = await generateBusinessReport(inputs(ACTIONABLE), null, { call: async () => raw });
     expect(model).toBe('gemini-3.5-flash');
+  });
+
+  test('startWith (lead-expert) is shaped from the model, and null when the model omits it', async () => {
+    const withLead = { ...GOOD_BODY, startWith: 'Start with a web developer — they can handle most of the steps.' };
+    const a = await generateBusinessReport(inputs(ACTIONABLE), null, { call: async () => gemini(withLead) });
+    expect(a.report.startWith).toContain('web developer');
+    const b = await generateBusinessReport(inputs(ACTIONABLE), null, { call: async () => gemini(GOOD_BODY) });
+    expect(b.report.startWith ?? null).toBeNull(); // absent → null, not the fallback text
+  });
+
+  test('a fabricated figure in startWith is rejected by the grounding check', async () => {
+    const bad = { ...GOOD_BODY, startWith: 'Start with a developer to fix $5,000 of exposure.' };
+    await expect(generateBusinessReport(inputs(ACTIONABLE), null, { call: async () => gemini(bad) }))
+      .rejects.toThrow();
   });
 });

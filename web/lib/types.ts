@@ -42,6 +42,8 @@ export interface SourceStatus {
   status: 'skipped' | 'pending' | 'running' | 'done' | 'failed' | 'timed_out';
   message?: string;
   count?: number;
+  ran?: string[]; // human-readable labels of the checks that ran — feeds the "What we checked" note
+  fingerprint?: string[]; // software the scan identified (website tier) — shown under "What we checked"
 }
 
 export interface Scan {
@@ -89,6 +91,10 @@ export interface BusinessReport {
   headline: string;
   overview: string;
   impacts: BusinessImpact[];
+  /** One LLM-proposed recommendation for which kind of professional to engage first, shown as a
+   *  closing line at the END of "Start here". Best-effort — null when the model can't pick one or
+   *  on the deterministic path. */
+  startWith?: string | null;
   actions: string[];
   positive: string;
   generatedBy: 'gemini' | 'fallback';

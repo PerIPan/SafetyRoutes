@@ -24,9 +24,24 @@ export function isInternalScanHost(domain: string): boolean {
   return INTERNAL_SCAN_HOSTS.has(normalizeDomain(domain));
 }
 
-/** Normalize "https://Foo.org/path" → "foo.org". */
+/** Sanitize messy wizard input into a canonical bare host — the ONLY shape Artemis's /api/add
+ *  accepts (a scheme, port, path, trailing slash, or query string all yield "Invalid task").
+ *  Strips scheme, userinfo, port, path, query, and fragment. "https://Foo.org/a?b=1" → "foo.org". */
 export function normalizeDomain(input: string): string {
-  return input.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/:\d+$/, '');
+  const raw = input.trim().toLowerCase();
+  // WHATWG URL parsing handles scheme/userinfo/port/path/query/fragment cleanly; prepend a scheme
+  // when the input is a bare host so the parser has something to chew on.
+  try {
+    const u = new URL(/^[a-z][a-z0-9+.-]*:\/\//.test(raw) ? raw : `http://${raw}`);
+    if (u.hostname) return u.hostname;
+  } catch {
+    /* malformed for the URL parser — fall through to the regex path */
+  }
+  return raw
+    .replace(/^[a-z][a-z0-9+.-]*:\/\//, '') // scheme
+    .replace(/[/?#].*$/, '') // path / query / fragment
+    .replace(/^[^@]*@/, '') // userinfo
+    .replace(/:\d+$/, ''); // port
 }
 
 export function isFqdn(domain: string): boolean {

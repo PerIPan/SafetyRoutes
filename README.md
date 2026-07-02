@@ -143,20 +143,20 @@ different confidence level:
 
 - Artemis **fingerprints the software** a site runs (and its **version where possible**) via the
   always-on `webapp_identifier`, plus `port_scanner` for exposed services.
-- Each detected app is looked up in [**mitre-explorer.org**](https://mitre-explorer.org),
-  which links 11K+ products to their known CVEs (prioritized with CISA KEV and EPSS). It
-  returns the app's **full** CVE list with per-CVE version ranges; **we then keep only the
-  CVEs that affect the detected version, matching on our side** (mitre-explorer has no
-  version filter of its own). If a version can't be determined, the report says so rather
-  than guessing.
+- The detected app **and version** (e.g. `WordPress:6.9.1`, `PHP:8.1.34`) is surfaced in the report's
+  software fingerprint (see *"What we checked"*).
+- [**mitre-explorer.org**](https://mitre-explorer.org) is the CVE knowledge layer, with two
+  knowledgebases — **Applications** (11K+ products → CVEs) and **Packages** (Trivy ecosystems →
+  advisories), both prioritized with CISA KEV and EPSS. Today it powers the **Other software** tier
+  (Applications) and the **Server packages** / Trivy tier (Packages).
+- **Planned (Step 2):** feeding the website's fingerprinted app + version into mitre-explorer's
+  Applications data to list an outdated app's known CVEs (version-matched on our side) is a hoped-for
+  enhancement — **not yet wired**. Today the website scan's findings come from Artemis + the
+  `nuclei -as` step below, not from a MITRE lookup.
 - A decoupled **`nuclei -as`** step (`web/lib/nuclei-scan.ts`) fingerprints the site and runs
   only the templates matching its stack to actively test for known vulnerabilities. Artemis's
-  own bundled Nuclei modules are deliberately **off** (see *"What we scan"*).
-- Each relevant CVE is reported in one of three clear states:
-  - **Confirmed** — the scan actively verified it.
-  - **Possible — needs manual check** — known to affect the detected app/version but not
-    safely testable remotely. (*Not* a clean bill of health.)
-  - **No issue found** — checked and nothing detected.
+  own bundled Nuclei modules are deliberately **off** (see *"What we scan"*). Verified hits are
+  reported as **Confirmed**; a scan that couldn't run is flagged, never a false "no issue".
 
 ### 2. Web scanning
 
@@ -164,6 +164,13 @@ different confidence level:
   (open folder listings), `robots` (robots.txt disclosure), and `humble` (HTTP security
   headers) — plus the targeted `nuclei -as` vulnerability scan above. Brute-forcers and active
   injectors stay **off** (see *"What we scan — and what we don't"*).
+- **Honest coverage — no false all-clear.** The vuln scan reports an explicit run state, so a scan
+  that couldn't actually test the site never reads as "no issues." If the site is **unreachable**,
+  **blocked** (a firewall/anti-bot refuses the scanner — common on small hosts; the site can look
+  fine in a browser while still blocking us), or can't be **fingerprinted**, the report says so in
+  plain language and marks it *not a clean bill of health*. Every report also ends with a
+  **"What we checked"** summary — the checks that ran per source, plus the software the website scan
+  fingerprinted (e.g. WordPress, PHP).
 
 ### 3. Server packages (Trivy)
 
@@ -205,9 +212,9 @@ flowchart TD
     B --> O["Other software — type product + version"]
     W --> W2["Artemis hygiene + decoupled nuclei -as: fingerprint, test known issues"]
     P --> P2["Read Trivy by PURL: installed + fixed version + CVE"]
-    O --> O2["Match product + version in MITRE Explorer Applications"]
-    W2 --> X["Enrich + prioritize in MITRE Explorer<br/>CVEs, KEV/EPSS, plain language"]
-    P2 --> X
+    O --> O2["Match product + version in mitre-explorer.org Applications"]
+    W2 --> R
+    P2 --> X["Enrich + prioritize in mitre-explorer.org<br/>CVEs, KEV/EPSS, plain language"]
     O2 --> X
     X --> R["One report, source-tagged<br/>Confirmed (Website, Server) · Advisory (Other) · No issue"]
     R --> C["Deterministic classifier ranks and selects the top findings"]

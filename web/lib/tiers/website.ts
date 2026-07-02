@@ -2,8 +2,8 @@
 // Runs async (the wizard/report poll scans.source_status.website). Degrades gracefully when
 // Artemis isn't configured/reachable.
 import {
-  artemisConfigured, startScan, waitForScan, fetchResults, fetchCoverage, LCO_MODULES,
-  type ArtemisTaskResult,
+  artemisConfigured, startScan, waitForScan, fetchResults, fetchCoverage, fetchWebappFingerprint,
+  LCO_MODULES, type ArtemisTaskResult,
 } from '../artemis';
 import { websiteTimeoutForProfile } from '../scan-profiles';
 import { plainSeverity } from '../severity';
@@ -34,6 +34,50 @@ const MODULE_LABEL: Record<string, string> = {
   port_scanner: 'Open port',
   webapp_identifier: 'Web application',
   classifier: 'Site classification',
+};
+
+// Friendly names for the "What we checked" coverage note — what each enabled module actually looks at.
+const CHECK_LABEL: Record<string, string> = {
+  port_scanner: 'Open ports',
+  vcs: 'Exposed source control (.git)',
+  directory_index: 'Open folder listings',
+  robots: 'robots.txt disclosure',
+  humble: 'Security headers',
+  mail_dns_scanner: 'Email & DNS (SPF/DMARC)',
+  domain_expiration_scanner: 'Domain expiry',
+  dns_scanner: 'DNS records',
+  dangling_dns_detector: 'DNS takeover risk',
+};
+
+/** Fold a merged technology list so a versioned tag ("WordPress:6.9.1") suppresses a bare or
+ *  differently-cased duplicate of the same product ("WordPress", "wordpress"). Artemis emits
+ *  versioned/proper-case tags; nuclei's wappalyzer emits bare lowercase — this keeps the richest. */
+function mergeFingerprint(tags: string[]): string[] {
+  const byBase = new Map<string, string>();
+  for (const raw of tags) {
+    const s = raw.trim();
+    if (!s) continue;
+    const base = s.split(':')[0].trim().toLowerCase();
+    const cur = byBase.get(base);
+    if (!cur) {
+      byBase.set(base, s);
+    } else if (s.includes(':') && !cur.includes(':')) {
+      byBase.set(base, s); // a versioned tag beats a bare one
+    } else if (!s.includes(':') && !cur.includes(':') && cur === cur.toLowerCase() && s !== s.toLowerCase()) {
+      byBase.set(base, s); // a proper-cased bare name beats an all-lowercase one
+    }
+  }
+  return [...byBase.values()];
+}
+
+// The known-vulnerability (nuclei) line for the coverage note — states plainly whether it ran.
+const NUCLEI_RUN_LABEL: Record<NucleiResult['status'], string> = {
+  ran: 'Known-vulnerability scan (completed)',
+  blocked: 'Known-vulnerability scan (blocked by the site)',
+  no_fingerprint: 'Known-vulnerability scan (software not identified)',
+  unreachable: 'Known-vulnerability scan (site unreachable)',
+  timeout: 'Known-vulnerability scan (timed out)',
+  error: 'Known-vulnerability scan (did not run)',
 };
 
 function digSeverity(result: unknown): FindingSeverity | null {
@@ -145,6 +189,43 @@ function mapResult(scanId: string, r: ArtemisTaskResult): Finding | null {
   };
 }
 
+/** When the known-vulnerability (nuclei) scan didn't genuinely run, surface WHY in plain language —
+ *  so a blocked/thin scan never masquerades as a clean site. Reason is tailored per status. */
+function nucleiGapFinding(scanId: string, domain: string, status: NucleiResult['status']): Finding {
+  const reason =
+    status === 'unreachable'
+      ? `we couldn't reach it over http or https`
+      : status === 'blocked'
+        ? `it refused or timed out our scanner's connection — often a firewall or anti-bot protection (a site can look perfectly fine in a browser while still blocking automated scanners)`
+        : status === 'no_fingerprint'
+          ? `we reached it but couldn't identify the software it runs, so there was nothing specific to test`
+          : status === 'timeout'
+            ? `the scan timed out before it finished`
+            : `the scan couldn't complete`;
+  return {
+    scanId,
+    source: 'website',
+    confidence: 'advisory',
+    title: `We couldn't run the full vulnerability check on ${domain}`,
+    plainExplanation:
+      `The known-vulnerability scan didn't run because ${reason}. This is *not* a clean bill of health — ` +
+      `there may be issues we simply couldn't see. It can also happen with single-page apps or sites behind a CDN/proxy.`,
+    severity: 'info',
+    severityPlain: plainSeverity('info'),
+    fixText:
+      status === 'blocked'
+        ? `If you own this site, ask your host to allow our scanner (or pause anti-bot blocking) and re-run the check; otherwise verify it manually.`
+        : domain.startsWith('www.')
+          ? `If your site also opens at a different address, re-run the check against that one.`
+          : `If your site also opens at www.${domain}, re-run the check against that.`,
+    cveId: null,
+    module: 'nuclei',
+    artemisFindingId: 'nuclei:coverage-gap',
+    enrichmentStatus: 'done',
+    idempotencyKey: idemKey(scanId, 'website', 'nuclei-coverage-gap'),
+  };
+}
+
 export async function runWebsiteTier(
   scanId: string,
   domain: string,
@@ -169,6 +250,7 @@ export async function runWebsiteTier(
 
   let analysisId: string | null = null;
   let outcome: 'done' | 'timed_out' = 'done';
+  let webappTech: string[] = []; // rich fingerprint (app + versions) from Artemis webapp_identifier
   const findings: Finding[] = [];
 
   if (!internal) {
@@ -193,12 +275,16 @@ export async function runWebsiteTier(
       raw = raw.concat(await fetchResults(analysisId));
     }
     for (const f of raw.map((r) => mapResult(scanId, r))) if (f) findings.push(f);
+
+    // Rich software fingerprint (detected app + versioned tech, e.g. "WordPress:6.9.1") from the
+    // always-on webapp_identifier module — surfaced in the report's "What we checked" note.
+    webappTech = await fetchWebappFingerprint(analysisId).catch(() => []);
   }
 
   // Step 2: targeted nuclei vuln scan — `-as` (fingerprint → matching templates) + a fixed
   // exposures/exposed-panels overlay. Best-effort; the explicit run status gates the "no issues"
   // message below so a failed/timed-out scan never reads as a clean site.
-  let nuclei: NucleiResult = { status: 'error', hits: [], scheme: null };
+  let nuclei: NucleiResult = { status: 'error', hits: [], scheme: null, technologies: [] };
   try {
     nuclei = await runNucleiAutomaticScan(domain);
   } catch {
@@ -283,6 +369,13 @@ export async function runWebsiteTier(
     }
   }
 
+  // If the known-vulnerability scan didn't genuinely run, say so explicitly — even when other checks
+  // produced findings — so a partial scan never reads as complete. (DVWA uses its own active scan,
+  // so this applies to real targets only; a genuine 'ran' adds nothing here.)
+  if (!internal && nuclei.status !== 'ran') {
+    findings.push(nucleiGapFinding(scanId, domain, nuclei.status));
+  }
+
   // When nothing was flagged, be honest about what actually ran. A green "all clear" is ONLY
   // safe when the Artemis web-modules ran AND the nuclei vuln scan genuinely ran — otherwise a
   // failed/timed-out scan would masquerade as a clean site (the most dangerous LCO-facing bug).
@@ -323,7 +416,19 @@ export async function runWebsiteTier(
     );
   }
 
+  // "What we checked" coverage: the checks we ran + the honest vuln-scan state (see the note on the
+  // report). Internal DVWA runs an active demo instead of the Artemis module set.
+  const ran = internal
+    ? ['Active vulnerability checks (DVWA demo)', NUCLEI_RUN_LABEL[nuclei.status]]
+    : ['Software fingerprint', ...modules.map((m) => CHECK_LABEL[m] ?? m), NUCLEI_RUN_LABEL[nuclei.status]];
+
+  // Merge Artemis's rich webapp fingerprint (app + versions) with nuclei's wappalyzer tech (CDN etc.),
+  // folding bare/lowercase duplicates into the richest versioned form.
+  const fingerprint = mergeFingerprint([...webappTech, ...nuclei.technologies]);
+
   await replaceSourceFindings(scanId, 'website', findings);
-  await setSourceStatus(scanId, 'website', { status: outcome, count: findings.length });
+  await setSourceStatus(scanId, 'website', {
+    status: outcome, count: findings.length, ran, fingerprint,
+  });
   return { count: findings.length, status: outcome };
 }

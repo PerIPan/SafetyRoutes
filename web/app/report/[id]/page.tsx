@@ -1,6 +1,5 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { headers } from "next/headers";
 import { getScan } from "@/lib/scans";
 import { getFindings } from "@/lib/findings";
 import { buildReport } from "@/lib/report";
@@ -9,7 +8,6 @@ import { ScanLive } from "@/components/scan-live";
 import { BusinessSummary } from "@/components/business-summary";
 import { FindingsView } from "@/components/findings-view";
 import { ReportActions } from "@/components/report-actions";
-import { ServerCheck } from "@/components/server-check";
 import { CdnHelp } from "@/components/cdn-help";
 
 export const dynamic = "force-dynamic";
@@ -39,9 +37,19 @@ export default async function ReportPage({
   const scanning = Object.values(scan.sourceStatus ?? {}).some(
     (v) => v && (v.status === "running" || v.status === "pending"),
   );
-  // canonical origin for the Trivy one-liner (so it renders the real host, not a localhost flash)
-  const h = await headers();
-  const origin = `${h.get("x-forwarded-proto") ?? "http"}://${h.get("host") ?? "localhost:3000"}`;
+  // "What we checked" — the checks each source actually ran (populated by the tiers as they finish).
+  const COVERAGE_LABEL: Record<string, string> = {
+    website: "Website",
+    server: "Server packages",
+    other: "Other software",
+  };
+  const coverage = (["website", "server", "other"] as const)
+    .map((src) => ({
+      src,
+      ran: scan.sourceStatus?.[src]?.ran ?? [],
+      fingerprint: scan.sourceStatus?.[src]?.fingerprint ?? [],
+    }))
+    .filter((c) => c.ran.length > 0);
 
   return (
     <main className="mx-auto max-w-4xl px-6 py-10">
@@ -108,12 +116,42 @@ export default async function ReportPage({
         (f) => f.source === "website" && f.module === "artemis" && f.confidence === "advisory",
       ) && <CdnHelp />}
 
-      <ServerCheck
-        scanId={id}
-        token={scan.uploadToken}
-        hasServerFindings={findings.some((f) => f.source === "server")}
-        origin={origin}
-      />
+      {coverage.length > 0 && (
+        <section className="mt-8 rounded-2xl border border-line bg-surface p-5">
+          <div className="mb-1 font-mono text-[11px] uppercase tracking-[0.12em] text-route-deep">
+            What we checked
+          </div>
+          <p className="mb-3 text-[12.5px] text-muted">
+            The checks that ran on this scan. Anything that couldn&apos;t complete is flagged above as
+            &ldquo;needs a quick check.&rdquo;
+          </p>
+          <div className="grid gap-4 sm:grid-cols-3">
+            {coverage.map(({ src, ran, fingerprint }) => (
+              <div key={src}>
+                <div className="mb-1.5 text-[13px] font-semibold text-ink">
+                  {COVERAGE_LABEL[src] ?? src}
+                </div>
+                {src === "website" && (
+                  <p className="mb-2 text-[12.5px] leading-relaxed text-muted">
+                    Detected software:{" "}
+                    <span className="text-ink-soft">
+                      {fingerprint.length > 0 ? fingerprint.join(", ") : "none identified"}
+                    </span>
+                  </p>
+                )}
+                <ul role="list" className="space-y-1 text-[13px] text-ink-soft">
+                  {ran.map((label, i) => (
+                    <li key={i} className="flex gap-2">
+                      <span className="mt-[1px] text-safe">✓</span>
+                      <span>{label}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       <ReportActions scanId={id} initial={scan.sourceStatus} />
 

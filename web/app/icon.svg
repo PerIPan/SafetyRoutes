@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" role="img" aria-label="SafetyRoutes scan">
+  <rect width="32" height="32" rx="8" fill="#0E9CA5"/>
+  <g fill="none" stroke="#FFFFFF" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="13.5" cy="13.5" r="6.5" stroke-width="2.4"/>
+    <path d="M18.4 18.4 L24 24" stroke-width="3"/>
+    <path d="M10.6 13.7 l2.1 2.1 l3.8 -4.2" stroke-width="2.1"/>
+  </g>
+</svg>

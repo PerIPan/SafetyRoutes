@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { query, queryOne } from './db';
+import { normalizeDomain } from './net-guard';
 import { isScanProfile, DEFAULT_SCAN_PROFILE } from './scan-profiles';
 import type {
   AuthorizationSnapshot, BusinessReport, FindingSource, OrgContext,
@@ -39,13 +40,17 @@ const trimOrNull = (v: string | null | undefined): string | null => v?.trim() ||
 export async function createScan(input: CreateScanInput): Promise<string> {
   const orgId = await ensureDemoOrg();
   const profile = isScanProfile(input.profile) ? input.profile : DEFAULT_SCAN_PROFILE;
+  // Canonicalize to a bare host up front so every downstream consumer (SSRF gate, Artemis
+  // /api/add, the nuclei probe, the report, and the authorization record) shares one clean value.
+  // Storing "example.com/" verbatim made Artemis reject the scan ("Invalid task: example.com/").
+  const domain = trimOrNull(input.domain) ? normalizeDomain(input.domain!) : null;
 
   // Immutable consent record — printed verbatim on the authorization page.
   const authorization: AuthorizationSnapshot = {
     organizationName: trimOrNull(input.organizationName) ?? 'Organization',
     authorizedBy: trimOrNull(input.consentBy) ?? 'Authorized representative',
     contactEmail: trimOrNull(input.contactEmail),
-    domain: input.domain ?? null,
+    domain,
     profile,
     acceptedAt: new Date().toISOString(),
     authorizationId: `SR-${randomUUID().slice(0, 8).toUpperCase()}`,
@@ -66,7 +71,7 @@ export async function createScan(input: CreateScanInput): Promise<string> {
      RETURNING id`,
     [
       orgId,
-      input.domain ?? null,
+      domain,
       input.consentBy ?? null,
       input.ownershipVerified ?? false,
       input.ownershipMethod ?? null,

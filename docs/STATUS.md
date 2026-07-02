@@ -23,11 +23,13 @@ All built locally; **nothing pushed**. **Trivy was NOT run** — deferred to do 
   into bands **Fix now / Plan to fix / Needs a quick check / All clear**, with a top **"actively
   exploited" banner** and an "⚑ Exploited now" chip. "Advisory" relabelled **"Needs a quick check"**.
 - **Integrated Trivy (built, not run).** Per 3 agents (architect/security/devops): the
-  `trivy-upload` endpoint already ingests raw JSON as the POST body, so the report page now shows a
+  `trivy-upload` endpoint ingests raw JSON as the POST body; a per-scan `scans.upload_token` + token
+  check guards the route, and execution stays on the user's host (correct trust boundary). The
   **one-liner** — `docker run aquasec/trivy … fs … | curl --data-binary @- …/trivy-upload?token=…`
-  — that runs Trivy on the user's host and POSTs results straight back (no manual file pick), plus a
-  file fallback (`components/server-check.tsx`). Added a per-scan `scans.upload_token` + token check
-  on the route. Execution stays on the user's host (correct trust boundary).
+  — plus the file-upload fallback are offered in the wizard's **Server-packages step**
+  (`components/server-step.tsx`) at scan creation, or pushed automatically by the collector. (An
+  earlier duplicate "add a server" section on the report page, `components/server-check.tsx`, was
+  removed as redundant.)
 - **LLM business-impact summary:** parked at your request. Proven manually in-session (Playwright
   read of authe.app + findings → plain-language write-up); productionizing it later = one
   `claude-opus-4-8` call fed {findings + light site look}.
