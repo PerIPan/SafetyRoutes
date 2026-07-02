@@ -45,18 +45,18 @@ and action.
 
 **The sessions should:**
 
-- Focus on common risks and vulnerabilities among Local Community Organizations
+- **Focus** on common risks and vulnerabilities among Local Community Organizations
 - Adhere to the ethical guidelines that correspond with good-faith security research
-- Minimize the risks associated with vulnerability scanning
-- Communicate findings in a clear and comprehensible manner
-- Focus on automation and scale
+- **Minimize** the risks associated with vulnerability scanning
+- **Communicate** findings in a clear and comprehensible manner
+- **Focus** on automation and scale
 
 **Suggestions for achieving higher impact:**
 
 - Use CERT-PL's Artemis framework to set up automated scanning
 - Select scanning modules based on open-source threat landscapes for NGOs
 - Find a middle ground between technical details and actionable information
-- Develop a way to confirm remediation of a vulnerability and send reminders
+- Develop a way to confirm remediation of a vulnerability and send reminders <-
 
 ---
 
@@ -64,7 +64,7 @@ and action.
 
 SafetyRoutes is a **Next.js + PostgreSQL** app that wraps three trusted, free security tools
 behind one guided wizard built for non-technical organizations: **Artemis** (+ Nuclei) checks
-the website, **Trivy** checks a server's packages, and **MITRE Explorer** connects the software
+the website, **Trivy** checks a server's packages, and **MITRE-Explorer.org** connects the software
 an org runs to the flaws known to affect it. Three inputs → one plain-language, source-tagged
 report, led by an **AI business-impact summary** (Google Gemini) written from the findings and
 tailored to the organization. We only ever scan organizations that have asked us to.
