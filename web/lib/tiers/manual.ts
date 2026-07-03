@@ -34,6 +34,8 @@ export async function runManualTier(
           'We could not identify this exact product in the database. A manual check is recommended.',
         severity: 'info', severityPlain: plainSeverity('info'),
         fixText: 'Confirm the product name/version and check the vendor for updates.',
+        packageName: item.product,
+        installedVersion: item.version,
         declaredSoftwareId: item.id ?? null,
         enrichmentStatus: 'unavailable',
         idempotencyKey: idemKey(scanId, 'other', item.product, item.version, 'unresolved'),
@@ -71,6 +73,10 @@ export async function runManualTier(
         isKev: detail?.isKev ?? c.isKev ?? null,
         epss: detail?.epssScore ?? null,
         cvss: detail?.cvssScore ?? null,
+        // Structured product/version so the report's technical appendix records the component this
+        // CVE belongs to (the declared software), the same way the server tier records its package.
+        packageName: `${app.vendor} ${app.product}`.trim(),
+        installedVersion: item.version,
         declaredSoftwareId: item.id ?? null,
         enrichmentStatus: detail ? 'done' : 'unavailable',
         idempotencyKey: idemKey(scanId, 'other', item.product, item.version, c.cveId),
@@ -83,6 +89,8 @@ export async function runManualTier(
         plainExplanation: 'We checked this product and version against the database and found nothing.',
         severity: 'info', severityPlain: plainSeverity('info'),
         fixText: 'Keep it updated.',
+        packageName: `${app.vendor} ${app.product}`.trim(),
+        installedVersion: item.version,
         declaredSoftwareId: item.id ?? null, enrichmentStatus: 'done',
         idempotencyKey: idemKey(scanId, 'other', item.product, item.version, 'no_issue'),
       });

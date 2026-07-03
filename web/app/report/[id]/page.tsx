@@ -55,6 +55,16 @@ export default async function ReportPage({
   // Machine-readable baseline for the PDF appendix — detected software + every CVE, stamped with the
   // scan time so a later check can diff against it. Deduped by CVE + where it was found.
   const seenCve = new Set<string>();
+  // Software inventory: the website fingerprint (scanned stack) plus the declared "Other software"
+  // (product:version) — so the Other-software tier is recorded even when it had no CVEs. Server
+  // packages aren't dumped wholesale here; their vulnerable ones appear in `cves` with full coords.
+  const declaredSoftware = [
+    ...new Set(
+      findings
+        .filter((f) => f.source === "other" && f.packageName && f.installedVersion)
+        .map((f) => `${f.packageName}:${f.installedVersion}`),
+    ),
+  ];
   const baseline: ScanBaseline = {
     format: "safetyroutes.baseline/1",
     scan_id: id,
@@ -64,7 +74,7 @@ export default async function ReportPage({
     checked_at: new Date(scan.createdAt).toISOString(),
     profile: scan.profile,
     tool: "SafetyRoutes",
-    software: scan.sourceStatus?.website?.fingerprint ?? [],
+    software: [...new Set([...(scan.sourceStatus?.website?.fingerprint ?? []), ...declaredSoftware])],
     cves: findings
       .filter((f) => f.cveId)
       .map((f) => ({
