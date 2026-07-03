@@ -382,12 +382,11 @@ export default function NewScan() {
                     : "border-route bg-[#FBFDFC] shadow-[0_0_0_4px_rgba(14,156,165,0.14)]"
                 }`}
               >
-                {!useDvwa && <span className="font-mono text-[13px] text-muted">https://</span>}
                 <input
                   value={useDvwa ? "dvwa  (built-in test app)" : domain}
                   onChange={(e) => setDomain(e.target.value)}
                   disabled={useDvwa}
-                  placeholder="yourcharity.org"
+                  placeholder="yourcharity.org  (http:// or https:// optional)"
                   className="w-full bg-transparent text-[15px] text-ink outline-none disabled:cursor-not-allowed"
                 />
               </div>
