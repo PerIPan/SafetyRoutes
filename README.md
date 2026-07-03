@@ -207,9 +207,9 @@ inputs; the tools run afterwards, then everything merges into one **source-tagge
 ```mermaid
 flowchart TD
     A(["Org opts in — consent recorded"]) --> B["Wizard: choose which checks + provide inputs"]
-    B --> W["Website — your domain (or built-in DVWA)"]
-    B --> P["Server packages — Trivy report (auto-collected or uploaded)"]
-    B --> O["Other software — type product + version"]
+    B --> W["<b>Website</b> — your domain (or built-in DVWA)"]
+    B --> P["<b>Server Packages</b> — Trivy report (auto-collected or uploaded)"]
+    B --> O["<b>Other Software</b> — type product + version"]
     W --> W2["Artemis hygiene + decoupled nuclei -as: fingerprint, test known issues"]
     P --> P2["Read Trivy by PURL: installed + fixed version + CVE"]
     O --> O2["Match product + version in mitre-explorer.org Applications"]
