@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { decideNucleiStatus, isFingerprintNoise, type NucleiRunSignal, type NucleiHit } from './nuclei-scan';
+import {
+  decideNucleiStatus, isFingerprintNoise, mapFingerprintToNucleiTags, fingerprintFromHeaders,
+  type NucleiRunSignal, type NucleiHit,
+} from './nuclei-scan';
 
 const hit = (p: Partial<NucleiHit> = {}): NucleiHit => ({
   templateId: 't', templatePath: 'http/x/t.yaml', name: 'T', severity: 'info',
@@ -69,5 +72,49 @@ describe('decideNucleiStatus', () => {
   });
   it('the -as run never reported a fingerprint and did not complete → error', () => {
     expect(decideNucleiStatus([run(), run()], 0)).toBe('error');
+  });
+  it('a fingerprint-tag run that reached + completed → ran, even when -as timed out', () => {
+    expect(decideNucleiStatus([run({ timedOut: true }), run({ timedOut: true })], 0, true)).toBe('ran');
+  });
+});
+
+// DVWA's root 302-redirects with an empty body, so nuclei's wappalyzer pass fingerprints nothing —
+// but Server/X-Powered-By still carry the Apache/PHP versions. These feed both "Detected software"
+// and the tag-targeted nuclei run, so they must come out in Artemis's "Name:version" shape.
+describe('fingerprintFromHeaders', () => {
+  const h = (o: Record<string, string>) => new Headers(o);
+  it('parses Server + X-Powered-By into versioned tags (DVWA)', () => {
+    expect(
+      fingerprintFromHeaders(h({ Server: 'Apache/2.4.67 (Debian)', 'X-Powered-By': 'PHP/8.5.6' })),
+    ).toEqual(['Apache HTTP Server:2.4.67', 'PHP:8.5.6']);
+  });
+  it('feeds mapFingerprintToNucleiTags → apache,php (the demo tag-targeted run)', () => {
+    const fp = fingerprintFromHeaders(h({ Server: 'Apache/2.4.67 (Debian)', 'X-Powered-By': 'PHP/8.5.6' }));
+    expect(mapFingerprintToNucleiTags(fp)).toEqual(expect.arrayContaining(['apache', 'php']));
+  });
+  it('keeps a bare Server with no version', () => {
+    expect(fingerprintFromHeaders(h({ Server: 'nginx' }))).toEqual(['nginx']);
+  });
+  it('handles a multi-value X-Powered-By and dedupes', () => {
+    expect(fingerprintFromHeaders(h({ Server: 'Microsoft-IIS/10.0', 'X-Powered-By': 'ASP.NET' }))).toEqual([
+      'Microsoft-IIS:10.0', 'ASP.NET',
+    ]);
+  });
+  it('returns [] when neither header is present', () => {
+    expect(fingerprintFromHeaders(h({ 'Content-Type': 'text/html' }))).toEqual([]);
+  });
+});
+
+describe('mapFingerprintToNucleiTags', () => {
+  it('maps versioned fingerprint tags to nuclei tags (base name, deduped)', () => {
+    expect(
+      mapFingerprintToNucleiTags(['Apache HTTP Server:2.4.7', 'PHP:8.1.34', 'WordPress:6.9.1', 'React']),
+    ).toEqual(expect.arrayContaining(['apache', 'php', 'wordpress', 'react']));
+  });
+  it('ignores CDN/OS-only fingerprints with no useful web templates', () => {
+    expect(mapFingerprintToNucleiTags(['Cloudflare', 'Ubuntu', 'Hostinger'])).toEqual([]);
+  });
+  it('dedupes related tech to one tag (Elementor + WordPress → wordpress)', () => {
+    expect(mapFingerprintToNucleiTags(['WordPress:6.9.1', 'Elementor:3.21.8'])).toEqual(['wordpress']);
   });
 });

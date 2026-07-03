@@ -69,4 +69,18 @@ describe('deriveOrgProfile', () => {
     expect(fetchText).toHaveBeenCalledTimes(2);
     expect(set).toHaveBeenCalledOnce();
   });
+
+  test('falls back to http when the site does not serve https', async () => {
+    const fetchText = vi.fn(async (url: string) =>
+      url.startsWith('https://') ? null
+        : url.includes('/about') ? 'About: an http-only community org.' : 'Home: http-only site.');
+    const out = await deriveOrgProfile('example.org', {
+      authorize: okAuth, fetchText, cache: noCache,
+      summarize: async (text: string) => `SUMMARY(${text.length})`,
+    });
+    expect(out).toMatch(/^SUMMARY\(/);
+    expect(fetchText).toHaveBeenCalledWith('https://example.org/'); // tried https first
+    expect(fetchText).toHaveBeenCalledWith('http://example.org/'); // fell back to http
+    expect(fetchText).toHaveBeenCalledWith('http://example.org/about'); // /about over the working scheme
+  });
 });

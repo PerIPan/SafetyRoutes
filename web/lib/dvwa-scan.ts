@@ -10,6 +10,8 @@
 // so it never touches a real user site. The app runs on the host, which can't resolve the in-container
 // name `dvwa`, so we reach DVWA over its published host port (DVWA_HOST_URL, default 127.0.0.1:4280).
 
+import { fingerprintFromHeaders } from './nuclei-scan';
+
 const DVWA_URL = (process.env.DVWA_HOST_URL || 'http://127.0.0.1:4280').replace(/\/$/, '');
 const DVWA_USER = process.env.DVWA_USERNAME || 'admin';
 const DVWA_PASS = process.env.DVWA_PASSWORD || 'password';
@@ -82,6 +84,22 @@ async function login(jar: Jar): Promise<boolean> {
     },
   });
   return (r.location ?? '').includes('index.php');
+}
+
+/** Software fingerprint for the DVWA target from its HTTP headers (`Server`, `X-Powered-By`). DVWA's
+ *  root 302-redirects with an empty body, so nuclei's wappalyzer pass identifies nothing — but the
+ *  headers still carry the Apache/PHP versions. Reached over the published host port, like the scan.
+ *  Best-effort; returns [] on any failure (the fingerprint line just stays empty). */
+export async function fetchDvwaFingerprint(): Promise<string[]> {
+  try {
+    const res = await fetch(`${DVWA_URL}/`, {
+      redirect: 'manual',
+      signal: AbortSignal.timeout(STEP_TIMEOUT),
+    });
+    return fingerprintFromHeaders(res.headers);
+  } catch {
+    return [];
+  }
 }
 
 /** Build a Confirmed finding only when the active payload's signature is present. */

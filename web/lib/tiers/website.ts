@@ -5,13 +5,14 @@ import {
   artemisConfigured, startScan, waitForScan, fetchResults, fetchCoverage, fetchWebappFingerprint,
   LCO_MODULES, type ArtemisTaskResult,
 } from '../artemis';
-import { websiteTimeoutForProfile } from '../scan-profiles';
+import { websiteTimeoutForProfile, nucleiTimeoutForProfile } from '../scan-profiles';
 import { plainSeverity } from '../severity';
 import { idemKey, replaceSourceFindings } from '../findings';
 import { setSourceStatus, setScanArtemis } from '../scans';
 import { isInternalScanHost } from '../net-guard';
 import { runNucleiAutomaticScan, isPanelHit, type NucleiResult } from '../nuclei-scan';
-import { runDvwaScan, type DvwaResult } from '../dvwa-scan';
+import { runDvwaScan, fetchDvwaFingerprint, type DvwaResult } from '../dvwa-scan';
+import { getCveDetail } from '../mitre';
 import type { Finding, FindingSeverity } from '../types';
 
 // Interesting Artemis results can be indexed a few seconds after pending-tasks hits 0; settle
@@ -68,6 +69,39 @@ function mergeFingerprint(tags: string[]): string[] {
     }
   }
   return [...byBase.values()];
+}
+
+// Enrich website CVE findings (from nuclei / Artemis) with CVSS, EPSS and the KEV flag from
+// mitre-explorer — the same source the server/Trivy tier uses. Nuclei only gives a CVE id; the
+// scores + "actively exploited" flag come from mitre-explorer.org/api/v1/cves/{id}. Best-effort,
+// deduped by CVE, and capped so a noisy website scan can't fan out unbounded outbound calls.
+const CVE_RE = /^CVE-\d{4}-\d+$/i;
+const MAX_WEBSITE_ENRICH = 30;
+async function enrichWebsiteCves(findings: Finding[]): Promise<void> {
+  const byCve = new Map<string, Finding[]>();
+  for (const f of findings) {
+    if (!f.cveId || !CVE_RE.test(f.cveId)) continue;
+    const key = f.cveId.toUpperCase();
+    const g = byCve.get(key);
+    if (g) g.push(f);
+    else byCve.set(key, [f]);
+  }
+  let calls = 0;
+  for (const [cve, group] of byCve) {
+    if (calls >= MAX_WEBSITE_ENRICH) break; // remaining keep their as-built 'done' status
+    calls++;
+    const d = await getCveDetail(cve).catch(() => null);
+    for (const f of group) {
+      if (d) {
+        f.isKev = d.isKev ?? null;
+        f.epss = d.epssScore ?? null;
+        f.cvss = d.cvssScore ?? null;
+        f.enrichmentStatus = 'done';
+      } else {
+        f.enrichmentStatus = 'unavailable';
+      }
+    }
+  }
 }
 
 // The known-vulnerability (nuclei) line for the coverage note — states plainly whether it ran.
@@ -279,6 +313,11 @@ export async function runWebsiteTier(
     // Rich software fingerprint (detected app + versioned tech, e.g. "WordPress:6.9.1") from the
     // always-on webapp_identifier module — surfaced in the report's "What we checked" note.
     webappTech = await fetchWebappFingerprint(analysisId).catch(() => []);
+  } else {
+    // DVWA has no Artemis fingerprint; derive it from its HTTP headers (Apache/PHP versions). This
+    // fills "Detected software" AND feeds the tag-targeted nuclei run below (apache/php CVE
+    // templates) for deeper demo coverage — DVWA's root 302 defeats nuclei's own wappalyzer pass.
+    webappTech = await fetchDvwaFingerprint().catch(() => []);
   }
 
   // Step 2: targeted nuclei vuln scan — `-as` (fingerprint → matching templates) + a fixed
@@ -286,7 +325,7 @@ export async function runWebsiteTier(
   // message below so a failed/timed-out scan never reads as a clean site.
   let nuclei: NucleiResult = { status: 'error', hits: [], scheme: null, technologies: [] };
   try {
-    nuclei = await runNucleiAutomaticScan(domain);
+    nuclei = await runNucleiAutomaticScan(domain, webappTech, { timeoutMs: nucleiTimeoutForProfile(profile) });
   } catch {
     /* keep the safe default */
   }
@@ -419,12 +458,16 @@ export async function runWebsiteTier(
   // "What we checked" coverage: the checks we ran + the honest vuln-scan state (see the note on the
   // report). Internal DVWA runs an active demo instead of the Artemis module set.
   const ran = internal
-    ? ['Active vulnerability checks (DVWA demo)', NUCLEI_RUN_LABEL[nuclei.status]]
+    ? ['Software fingerprint', 'Active vulnerability checks (DVWA demo)', NUCLEI_RUN_LABEL[nuclei.status]]
     : ['Software fingerprint', ...modules.map((m) => CHECK_LABEL[m] ?? m), NUCLEI_RUN_LABEL[nuclei.status]];
 
   // Merge Artemis's rich webapp fingerprint (app + versions) with nuclei's wappalyzer tech (CDN etc.),
   // folding bare/lowercase duplicates into the richest versioned form.
   const fingerprint = mergeFingerprint([...webappTech, ...nuclei.technologies]);
+
+  // Enrich CVE findings with CVSS/EPSS/KEV from mitre-explorer (drives ranking, the KEV banner, and
+  // the report's technical appendix). Best-effort — never blocks the report.
+  await enrichWebsiteCves(findings);
 
   await replaceSourceFindings(scanId, 'website', findings);
   await setSourceStatus(scanId, 'website', {

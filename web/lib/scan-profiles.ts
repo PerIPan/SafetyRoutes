@@ -77,3 +77,16 @@ export const SCAN_PROFILE_WEBSITE_TIMEOUT_MS: Record<ScanProfileKey, number> = {
 export function websiteTimeoutForProfile(profile?: string | null): number {
   return SCAN_PROFILE_WEBSITE_TIMEOUT_MS[profile as ScanProfileKey] ?? SCAN_PROFILE_WEBSITE_TIMEOUT_MS.standard;
 }
+
+// Budget for each nuclei invocation (the `-as` run does its own wappalyzer pass first, which on a
+// real site can take minutes — the old hardcoded 200s killed it before it finished, so scans of
+// slower sites read "did not run"). Scale it with the depth the user chose, like the Artemis wait.
+export const NUCLEI_TIMEOUT_MS: Record<ScanProfileKey, number> = {
+  essentials: 3 * 60_000, // 180s
+  standard: 5 * 60_000, // 300s
+  thorough: 8 * 60_000, // 480s
+};
+
+export function nucleiTimeoutForProfile(profile?: string | null): number {
+  return NUCLEI_TIMEOUT_MS[profile as ScanProfileKey] ?? NUCLEI_TIMEOUT_MS.standard;
+}

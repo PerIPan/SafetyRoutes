@@ -138,7 +138,7 @@ function FindingCard({
 }) {
   const canOpen = !!f.cveId;
   return (
-    <div className="rounded-xl border border-line bg-surface px-4 py-3.5">
+    <div className="rounded-xl border border-line bg-surface px-4 py-3.5 print:break-inside-avoid">
       <button
         type="button"
         onClick={canOpen ? onToggle : undefined}
@@ -150,6 +150,11 @@ function FindingCard({
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[14.5px] font-semibold text-ink">{f.title}</span>
             <SevBadge s={f.severity} />
+            {f.source === "website" && f.cveId && (
+              <span className="rounded-md bg-paper px-2 py-0.5 font-mono text-[11px] text-muted">
+                {f.cveId}
+              </span>
+            )}
             {f.isKev && (
               <span className="rounded-md bg-[#F8E7E2] px-2 py-0.5 text-[11px] font-bold text-[#C0492E]">
                 ⚑ Actively exploited
