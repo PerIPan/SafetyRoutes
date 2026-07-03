@@ -135,8 +135,15 @@ export async function deriveOrgProfile(domain: string | null, deps: EnrichDeps =
   if (!(await authorize(d)).ok) return null;
 
   const fetchText = deps.fetchText ?? fetchPageText;
-  const pages = await Promise.all([fetchText(`https://${d}/`), fetchText(`https://${d}/about`)]);
-  const text = pages.filter(Boolean).join('\n\n').slice(0, 6000).trim();
+  // Try https first, fall back to http for sites that don't serve TLS (the scan supports both).
+  let home = await fetchText(`https://${d}/`);
+  let scheme = 'https';
+  if (!home) {
+    home = await fetchText(`http://${d}/`);
+    scheme = 'http';
+  }
+  const about = home ? await fetchText(`${scheme}://${d}/about`) : null;
+  const text = [home, about].filter(Boolean).join('\n\n').slice(0, 6000).trim();
   if (!text) return null;
 
   const summarize = deps.summarize ?? defaultSummarize;
