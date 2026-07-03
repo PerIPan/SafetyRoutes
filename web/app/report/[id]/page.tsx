@@ -118,7 +118,7 @@ export default async function ReportPage({
 
       {coverage.length > 0 && (
         <section className="mt-8 rounded-2xl border border-line bg-surface p-5">
-          <div className="mb-1 font-mono text-[11px] uppercase tracking-[0.12em] text-route-deep">
+          <div className="mb-1 text-right font-mono text-[11px] uppercase tracking-[0.12em] text-route-deep">
             What we checked
           </div>
           <p className="mb-3 text-[12.5px] text-muted">

@@ -31,7 +31,7 @@ export function BusinessSummary({
   return (
     <div className="mb-7 space-y-4">
       <section className="rounded-2xl border border-[#C2E1DF] bg-[#F7FCFB] p-6">
-        <div className="mb-2 font-mono text-[13px] uppercase tracking-[0.12em] text-route-deep">
+        <div className="mb-2 text-right font-mono text-[13px] uppercase tracking-[0.12em] text-route-deep">
           Executive summary
         </div>
         {loading && (
@@ -71,7 +71,7 @@ export function BusinessSummary({
 
       {report && report.actions.length > 0 && (
         <section className="rounded-2xl border border-[#C2E1DF] bg-white p-6">
-          <div className="mb-1.5 font-mono text-[13px] uppercase tracking-[0.12em] text-route-deep">
+          <div className="mb-1.5 text-right font-mono text-[13px] uppercase tracking-[0.12em] text-route-deep">
             Start here
           </div>
           <p className="mb-3 text-[16px] text-muted">
