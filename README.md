@@ -207,15 +207,9 @@ inputs; the tools run afterwards, then everything merges into one **source-tagge
 ```mermaid
 flowchart TD
     A(["Org opts in — consent recorded"]) --> B["Wizard: choose which checks + provide inputs"]
-    subgraph tiers[" "]
-      direction LR
-      W["<b>Website</b> — your domain (or built-in DVWA)"]
-      P["<b>Server Packages</b> — Trivy report (auto-collected or uploaded)"]
-      O["<b>Other Software</b> — type product + version"]
-    end
-    B --> W
-    B --> P
-    B --> O
+    B --> W["<b>Website</b> — your domain (or built-in DVWA)"]
+    B --> P["<b>Server Packages</b> — Trivy report (auto-collected or uploaded)"]
+    B --> O["<b>Other Software</b> — type product + version"]
     W --> W2["Artemis hygiene + decoupled nuclei -as: fingerprint, test known issues"]
     P --> P2["Read Trivy by PURL: installed + fixed version + CVE"]
     O --> O2["Match product + version in mitre-explorer.org Applications"]
@@ -225,7 +219,7 @@ flowchart TD
     X --> R["One report, source-tagged<br/>Confirmed (Website, Server) · Advisory (Other) · No issue"]
     R --> C["Deterministic classifier ranks and selects the top findings"]
     B -. org details .-> G
-    W -. short profile from the org's own website .-> G
+    W2 -. short profile from the org's own website .-> G
     C --> G["Google Gemini writes a plain-language<br/>business-impact summary — grounded in findings,<br/>template fallback if unavailable"]
     G --> T["Business-impact summary shown at the top of the report"]
 
@@ -242,8 +236,6 @@ flowchart TD
     class X enrich;
     class R report;
     class C,G,T ai;
-
-    style tiers fill:transparent,stroke:transparent;
 ```
 
 1. **Opt in** — the organization gives permission; we record consent.
