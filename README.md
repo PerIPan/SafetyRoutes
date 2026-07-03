@@ -69,6 +69,8 @@ an org runs to the flaws known to affect it. Three inputs → one plain-language
 report, led by an **AI business-impact summary** (Google Gemini) written from the findings and
 tailored to the organization. We only ever scan organizations that have asked us to.
 
+![SafetyRoutes runs as a single Docker container — Artemis, Trivy and Nuclei do the scanning; the app enriches findings against mitre-explorer.org and drafts the plain-language summary with Google Gemini](docs/screenshots/00-architecture.png)
+
 ## Scanning engine: Artemis
 
 SafetyRoutes plans to automate scanning on top of
@@ -204,9 +206,7 @@ Three inputs, one report — **Website** (Artemis + Nuclei), **Server packages**
 The wizard first lets the org **choose which of the three checks to run** and collects their
 inputs; the tools run afterwards, then everything merges into one **source-tagged** report.
 
-![SafetyRoutes runs as a single Docker container — Artemis, Trivy and Nuclei do the scanning; the app enriches findings against mitre-explorer.org and drafts the plain-language summary with Google Gemini](docs/screenshots/00-architecture.png)
-
-
+```mermaid
 flowchart TD
     A(["Org opts in — consent recorded"]) --> B["Wizard: choose which checks + provide inputs"]
     B --> W["<b>Website</b> — your domain (or built-in DVWA)"]
