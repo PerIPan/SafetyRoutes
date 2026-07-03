@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { decideNucleiStatus, isFingerprintNoise, type NucleiRunSignal, type NucleiHit } from './nuclei-scan';
+import {
+  decideNucleiStatus, isFingerprintNoise, mapFingerprintToNucleiTags,
+  type NucleiRunSignal, type NucleiHit,
+} from './nuclei-scan';
 
 const hit = (p: Partial<NucleiHit> = {}): NucleiHit => ({
   templateId: 't', templatePath: 'http/x/t.yaml', name: 'T', severity: 'info',
@@ -69,5 +72,22 @@ describe('decideNucleiStatus', () => {
   });
   it('the -as run never reported a fingerprint and did not complete → error', () => {
     expect(decideNucleiStatus([run(), run()], 0)).toBe('error');
+  });
+  it('a fingerprint-tag run that reached + completed → ran, even when -as timed out', () => {
+    expect(decideNucleiStatus([run({ timedOut: true }), run({ timedOut: true })], 0, true)).toBe('ran');
+  });
+});
+
+describe('mapFingerprintToNucleiTags', () => {
+  it('maps versioned fingerprint tags to nuclei tags (base name, deduped)', () => {
+    expect(
+      mapFingerprintToNucleiTags(['Apache HTTP Server:2.4.7', 'PHP:8.1.34', 'WordPress:6.9.1', 'React']),
+    ).toEqual(expect.arrayContaining(['apache', 'php', 'wordpress', 'react']));
+  });
+  it('ignores CDN/OS-only fingerprints with no useful web templates', () => {
+    expect(mapFingerprintToNucleiTags(['Cloudflare', 'Ubuntu', 'Hostinger'])).toEqual([]);
+  });
+  it('dedupes related tech to one tag (Elementor + WordPress → wordpress)', () => {
+    expect(mapFingerprintToNucleiTags(['WordPress:6.9.1', 'Elementor:3.21.8'])).toEqual(['wordpress']);
   });
 });

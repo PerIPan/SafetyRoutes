@@ -5,7 +5,7 @@ import {
   artemisConfigured, startScan, waitForScan, fetchResults, fetchCoverage, fetchWebappFingerprint,
   LCO_MODULES, type ArtemisTaskResult,
 } from '../artemis';
-import { websiteTimeoutForProfile } from '../scan-profiles';
+import { websiteTimeoutForProfile, nucleiTimeoutForProfile } from '../scan-profiles';
 import { plainSeverity } from '../severity';
 import { idemKey, replaceSourceFindings } from '../findings';
 import { setSourceStatus, setScanArtemis } from '../scans';
@@ -286,7 +286,7 @@ export async function runWebsiteTier(
   // message below so a failed/timed-out scan never reads as a clean site.
   let nuclei: NucleiResult = { status: 'error', hits: [], scheme: null, technologies: [] };
   try {
-    nuclei = await runNucleiAutomaticScan(domain);
+    nuclei = await runNucleiAutomaticScan(domain, webappTech, { timeoutMs: nucleiTimeoutForProfile(profile) });
   } catch {
     /* keep the safe default */
   }

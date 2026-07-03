@@ -71,8 +71,13 @@ export interface NucleiRunSignal {
  *  Only the `-as` run (runs[0]) fingerprints. Priority: a hit or a real fingerprint = genuinely ran;
  *  primary target unreachable = blocked; reached-but-nothing-identified = no_fingerprint; else timed
  *  out / errored. A site with real tags never flips to blocked over incidental closed-port probes. */
-export function decideNucleiStatus(runs: NucleiRunSignal[], hitCount: number): NucleiResult['status'] {
+export function decideNucleiStatus(
+  runs: NucleiRunSignal[], hitCount: number, reachedByTags = false,
+): NucleiResult['status'] {
   if (hitCount > 0) return 'ran';
+  // A tag-targeted run built from Artemis's fingerprint reached the target and completed → the scan
+  // genuinely ran, even if -as's own (slow) wappalyzer pass timed out before reporting a fingerprint.
+  if (reachedByTags) return 'ran';
   const as = runs[0];
   if (!as) {
     if (runs.some((r) => r.completed)) return 'ran';
@@ -107,6 +112,32 @@ export function isFingerprintNoise(h: NucleiHit): boolean {
   if (isPanelHit(h)) return false; // exposed panel → keep as an advisory
   if (h.tags.includes('eol') || /eol/i.test(h.templateId)) return false; // end-of-life software → keep
   return h.tags.includes('discovery') || h.tags.includes('tech');
+}
+
+// Map the software Artemis fingerprinted (e.g. "Apache HTTP Server:2.4.7", "PHP:8.1.34", "React")
+// to nuclei template tags, so we can run the matching vuln/CVE templates directly — without waiting
+// on nuclei's own slow wappalyzer pass. CDN/OS-only tags (cloudflare, ubuntu) are intentionally
+// unmapped: no useful web templates. Version-awareness is free — nuclei's CVE templates self-verify
+// the exact version banner, so the `apache` tag safely covers Apache 2.4.7's version-gated CVEs.
+const FINGERPRINT_TO_NUCLEI_TAG: Record<string, string> = {
+  apache: 'apache', 'apache http server': 'apache', 'apache tomcat': 'tomcat', tomcat: 'tomcat',
+  nginx: 'nginx', 'microsoft-iis': 'iis', iis: 'iis', litespeed: 'litespeed',
+  php: 'php', wordpress: 'wordpress', woocommerce: 'woocommerce', elementor: 'wordpress',
+  drupal: 'drupal', joomla: 'joomla', laravel: 'laravel', django: 'django',
+  react: 'react', 'node.js': 'nodejs', nodejs: 'nodejs', express: 'express',
+  jquery: 'jquery', bootstrap: 'bootstrap', jenkins: 'jenkins', grafana: 'grafana',
+};
+
+/** Turn Artemis's versioned fingerprint tags into a deduped set of nuclei `-tags` (base name,
+ *  case-insensitive; version suffix stripped). Empty when nothing maps to a useful web tag. */
+export function mapFingerprintToNucleiTags(fingerprint: string[]): string[] {
+  const out = new Set<string>();
+  for (const raw of fingerprint) {
+    const base = raw.split(':')[0].trim().toLowerCase();
+    const tag = FINGERPRINT_TO_NUCLEI_TAG[base];
+    if (tag) out.add(tag);
+  }
+  return [...out];
 }
 
 function parseHit(line: string): NucleiHit | null {
@@ -236,6 +267,7 @@ function runOneNuclei(args: string[], timeoutMs: number, primaryAuthority: strin
  *  unioned by template id. Best-effort with an explicit run status. */
 export async function runNucleiAutomaticScan(
   domain: string,
+  webappTech: string[] = [],
   { timeoutMs = 200_000 }: { timeoutMs?: number } = {},
 ): Promise<NucleiResult> {
   const target = isInternalScanHost(domain)
@@ -265,20 +297,37 @@ export async function runNucleiAutomaticScan(
     ...common,
     '-rate-limit', '60',
   ];
+  // Targeted run from Artemis's fingerprint: run the vuln/CVE templates for the software we already
+  // know is present (apache, php, wordpress, react…) without waiting on nuclei's own wappalyzer pass.
+  // Same no-brute-force excludes; only runs when the fingerprint maps to a useful web tag.
+  const techTags = mapFingerprintToNucleiTags(webappTech);
+  const techArgs = techTags.length
+    ? [
+        '-u', target, '-tags', techTags.join(','),
+        '-exclude-tags', 'dos,fuzz,intrusive,default-login',
+        '-severity', 'low,medium,high,critical',
+        ...common, '-rate-limit', '100',
+      ]
+    : null;
 
-  const [asRun, overlayRun] = await Promise.all([
+  const [asRun, overlayRun, techRun] = await Promise.all([
     runOneNuclei(asArgs, timeoutMs, primaryAuthority),
     runOneNuclei(overlayArgs, timeoutMs, primaryAuthority),
+    techArgs ? runOneNuclei(techArgs, timeoutMs, primaryAuthority) : Promise.resolve(null),
   ]);
 
   // union by templateId (asRun first wins)
   const seen = new Set<string>();
-  const hits = [...asRun.hits, ...overlayRun.hits].filter((h) =>
+  const hits = [...asRun.hits, ...overlayRun.hits, ...(techRun?.hits ?? [])].filter((h) =>
     seen.has(h.templateId) ? false : (seen.add(h.templateId), true),
   );
 
-  // asRun first: only the `-as` run fingerprints (the overlay uses fixed templates, no tech-detect).
-  const status = decideNucleiStatus([asRun, overlayRun], hits.length);
+  // The tag-targeted run skips -as's slow wappalyzer pass; if Artemis fingerprinted the site and that
+  // run reached + completed, the scan genuinely ran even when -as timed out (fixes the false "did not
+  // run" on slower sites). asRun first: only `-as` reports a wappalyzer fingerprint.
+  const reachedByTags =
+    !!techRun && webappTech.length > 0 && techRun.completed && !techRun.timedOut && !techRun.primaryUnreachable;
+  const status = decideNucleiStatus([asRun, overlayRun], hits.length, reachedByTags);
 
   return { status, hits, scheme, technologies: asRun.technologies };
 }
