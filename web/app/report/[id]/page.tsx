@@ -59,7 +59,9 @@ export default async function ReportPage({
     format: "safetyroutes.baseline/1",
     scan_id: id,
     domain: scan.domain,
-    checked_at: scan.createdAt,
+    // Normalize to ISO 8601 so the baseline stays machine-parseable for a future check (the DB can
+    // hand back a Date or a localized string).
+    checked_at: new Date(scan.createdAt).toISOString(),
     profile: scan.profile,
     tool: "SafetyRoutes",
     software: scan.sourceStatus?.website?.fingerprint ?? [],
