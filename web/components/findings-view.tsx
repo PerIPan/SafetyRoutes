@@ -138,7 +138,7 @@ function FindingCard({
 }) {
   const canOpen = !!f.cveId;
   return (
-    <div className="rounded-xl border border-line bg-surface px-4 py-3.5">
+    <div className="rounded-xl border border-line bg-surface px-4 py-3.5 print:break-inside-avoid">
       <button
         type="button"
         onClick={canOpen ? onToggle : undefined}

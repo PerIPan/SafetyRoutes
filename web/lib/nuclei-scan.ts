@@ -140,6 +140,37 @@ export function mapFingerprintToNucleiTags(fingerprint: string[]): string[] {
   return [...out];
 }
 
+// Normalize the product token from a Server / X-Powered-By header to a display label that matches
+// Artemis's fingerprint style (so mergeFingerprint folds duplicates and mapFingerprintToNucleiTags
+// recognizes it).
+const HEADER_PRODUCT_LABEL: Record<string, string> = {
+  apache: 'Apache HTTP Server', nginx: 'nginx', openresty: 'OpenResty',
+  'microsoft-iis': 'Microsoft-IIS', litespeed: 'LiteSpeed', 'apache-coyote': 'Apache Tomcat',
+  php: 'PHP', 'asp.net': 'ASP.NET', express: 'Express',
+};
+
+/** Derive a software fingerprint from HTTP response headers (`Server`, `X-Powered-By`). These are
+ *  present even on a bare redirect — e.g. DVWA's root 302 → login.php, where wappalyzer sees no body
+ *  and identifies nothing — so they fill "Detected software" for targets nuclei's `-as` can't
+ *  fingerprint, and double as a fallback for real sites. Emits Artemis-style "Name:version" tags
+ *  ("Apache HTTP Server:2.4.67", "PHP:8.5.6"); version omitted when the header carries none. */
+export function fingerprintFromHeaders(headers: Headers): string[] {
+  const out: string[] = [];
+  const add = (raw: string | null) => {
+    if (!raw) return;
+    for (const token of raw.split(',')) {
+      // "Apache/2.4.67 (Debian)" → name "Apache", version "2.4.67"; trailing "(Debian)" ignored.
+      const m = /^\s*([A-Za-z][\w.+-]*)(?:\/([\w.+-]+))?/.exec(token.trim());
+      if (!m) continue;
+      const label = HEADER_PRODUCT_LABEL[m[1].toLowerCase()] ?? m[1];
+      out.push(m[2] ? `${label}:${m[2]}` : label);
+    }
+  };
+  add(headers.get('server'));
+  add(headers.get('x-powered-by'));
+  return [...new Set(out)];
+}
+
 function parseHit(line: string): NucleiHit | null {
   try {
     const j = JSON.parse(line) as Record<string, unknown>;
@@ -170,16 +201,19 @@ function parseHit(line: string): NucleiHit | null {
   }
 }
 
-/** Probe which scheme the site actually serves. Returns the URL, or null if neither scheme
- *  returns a real HTTP response (parked domain / unreachable — don't waste nuclei's budget). */
-async function resolveTargetUrl(domain: string): Promise<string | null> {
+/** Probe which scheme the site actually serves, and harvest a header-based fingerprint from the
+ *  same response (free — the probe already fetches). Returns null if neither scheme returns a real
+ *  HTTP response (parked domain / unreachable — don't waste nuclei's budget). */
+async function resolveTarget(domain: string): Promise<{ url: string; headerTech: string[] } | null> {
   for (const scheme of ['https', 'http']) {
     const url = `${scheme}://${domain}/`;
     try {
       const res = await fetch(url, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(6000) });
       // A real HTTP status (even 3xx/4xx/5xx) means the scheme is served. A TLS error or
       // connection reset throws → not served.
-      if (res && typeof res.status === 'number' && res.status > 0) return url;
+      if (res && typeof res.status === 'number' && res.status > 0) {
+        return { url, headerTech: fingerprintFromHeaders(res.headers) };
+      }
     } catch {
       /* try the next scheme */
     }
@@ -270,10 +304,13 @@ export async function runNucleiAutomaticScan(
   webappTech: string[] = [],
   { timeoutMs = 200_000 }: { timeoutMs?: number } = {},
 ): Promise<NucleiResult> {
-  const target = isInternalScanHost(domain)
-    ? `http://${domain}/` // Docker-internal test target: skip the host probe, scan over http in-container
-    : await resolveTargetUrl(domain);
-  if (!target) return { status: 'unreachable', hits: [], scheme: null, technologies: [] };
+  // Internal Docker target: skip the host probe (not resolvable from the host) and scan over http
+  // in-container; its header fingerprint is supplied by the caller via `webappTech`. Real sites are
+  // probed here, which also yields a header-based fingerprint fallback.
+  const isInternal = isInternalScanHost(domain);
+  const probe = isInternal ? { url: `http://${domain}/`, headerTech: [] } : await resolveTarget(domain);
+  if (!probe) return { status: 'unreachable', hits: [], scheme: null, technologies: [] };
+  const target = probe.url;
   const scheme: 'https' | 'http' = target.startsWith('https') ? 'https' : 'http';
   // host:port of the primary target — matched against nuclei's "Skipped <authority> … unresponsive"
   // line so a genuinely-unreachable target reads as blocked (not the incidental closed-port noise).
@@ -329,5 +366,7 @@ export async function runNucleiAutomaticScan(
     !!techRun && webappTech.length > 0 && techRun.completed && !techRun.timedOut && !techRun.primaryUnreachable;
   const status = decideNucleiStatus([asRun, overlayRun], hits.length, reachedByTags);
 
-  return { status, hits, scheme, technologies: asRun.technologies };
+  // Fingerprint = wappalyzer tech (from `-as`) unioned with the header-derived tech from the probe.
+  const technologies = [...new Set([...asRun.technologies, ...probe.headerTech])];
+  return { status, hits, scheme, technologies };
 }

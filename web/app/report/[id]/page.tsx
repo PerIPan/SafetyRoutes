@@ -9,6 +9,7 @@ import { BusinessSummary } from "@/components/business-summary";
 import { FindingsView } from "@/components/findings-view";
 import { ReportActions } from "@/components/report-actions";
 import { CdnHelp } from "@/components/cdn-help";
+import { TechnicalAppendix, type ScanBaseline } from "@/components/technical-appendix";
 
 export const dynamic = "force-dynamic";
 
@@ -50,6 +51,36 @@ export default async function ReportPage({
       fingerprint: scan.sourceStatus?.[src]?.fingerprint ?? [],
     }))
     .filter((c) => c.ran.length > 0);
+
+  // Machine-readable baseline for the PDF appendix — detected software + every CVE, stamped with the
+  // scan time so a later check can diff against it. Deduped by CVE + where it was found.
+  const seenCve = new Set<string>();
+  const baseline: ScanBaseline = {
+    format: "safetyroutes.baseline/1",
+    scan_id: id,
+    domain: scan.domain,
+    checked_at: scan.createdAt,
+    profile: scan.profile,
+    tool: "SafetyRoutes",
+    software: scan.sourceStatus?.website?.fingerprint ?? [],
+    cves: findings
+      .filter((f) => f.cveId)
+      .map((f) => ({
+        cve: f.cveId as string,
+        severity: f.severity ?? null,
+        cvss: f.cvss ?? null,
+        epss: f.epss ?? null,
+        kev: !!f.isKev,
+        source: f.source,
+        component: f.packageName ?? f.purl ?? null,
+        installed: f.installedVersion ?? null,
+        fixed: f.fixedVersion ?? null,
+      }))
+      .filter((c) => {
+        const k = `${c.cve}|${c.source}|${c.component ?? ""}`;
+        return seenCve.has(k) ? false : (seenCve.add(k), true);
+      }),
+  };
 
   return (
     <main className="mx-auto max-w-4xl px-6 py-10">
@@ -152,6 +183,8 @@ export default async function ReportPage({
           </div>
         </section>
       )}
+
+      {!scanning && findings.length > 0 && <TechnicalAppendix baseline={baseline} />}
 
       <ReportActions scanId={id} initial={scan.sourceStatus} />
 

@@ -37,3 +37,30 @@ body {
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
 }
+
+/* Print / "Save as PDF": keep the report readable across page breaks — no paragraph, list item, or
+ * card should be split mid-way, and a heading should never be the last line on a page. */
+@media print {
+  body {
+    background: #fff;
+  }
+  p,
+  li,
+  pre,
+  h1,
+  h2,
+  h3 {
+    break-inside: avoid;
+    orphans: 3;
+    widows: 3;
+  }
+  h1,
+  h2,
+  h3 {
+    break-after: avoid;
+  }
+  section,
+  .break-inside-avoid {
+    break-inside: avoid;
+  }
+}

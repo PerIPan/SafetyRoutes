@@ -11,7 +11,7 @@ import { idemKey, replaceSourceFindings } from '../findings';
 import { setSourceStatus, setScanArtemis } from '../scans';
 import { isInternalScanHost } from '../net-guard';
 import { runNucleiAutomaticScan, isPanelHit, type NucleiResult } from '../nuclei-scan';
-import { runDvwaScan, type DvwaResult } from '../dvwa-scan';
+import { runDvwaScan, fetchDvwaFingerprint, type DvwaResult } from '../dvwa-scan';
 import type { Finding, FindingSeverity } from '../types';
 
 // Interesting Artemis results can be indexed a few seconds after pending-tasks hits 0; settle
@@ -279,6 +279,11 @@ export async function runWebsiteTier(
     // Rich software fingerprint (detected app + versioned tech, e.g. "WordPress:6.9.1") from the
     // always-on webapp_identifier module — surfaced in the report's "What we checked" note.
     webappTech = await fetchWebappFingerprint(analysisId).catch(() => []);
+  } else {
+    // DVWA has no Artemis fingerprint; derive it from its HTTP headers (Apache/PHP versions). This
+    // fills "Detected software" AND feeds the tag-targeted nuclei run below (apache/php CVE
+    // templates) for deeper demo coverage — DVWA's root 302 defeats nuclei's own wappalyzer pass.
+    webappTech = await fetchDvwaFingerprint().catch(() => []);
   }
 
   // Step 2: targeted nuclei vuln scan — `-as` (fingerprint → matching templates) + a fixed
@@ -419,7 +424,7 @@ export async function runWebsiteTier(
   // "What we checked" coverage: the checks we ran + the honest vuln-scan state (see the note on the
   // report). Internal DVWA runs an active demo instead of the Artemis module set.
   const ran = internal
-    ? ['Active vulnerability checks (DVWA demo)', NUCLEI_RUN_LABEL[nuclei.status]]
+    ? ['Software fingerprint', 'Active vulnerability checks (DVWA demo)', NUCLEI_RUN_LABEL[nuclei.status]]
     : ['Software fingerprint', ...modules.map((m) => CHECK_LABEL[m] ?? m), NUCLEI_RUN_LABEL[nuclei.status]];
 
   // Merge Artemis's rich webapp fingerprint (app + versions) with nuclei's wappalyzer tech (CDN etc.),
