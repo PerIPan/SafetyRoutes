@@ -4,6 +4,9 @@ node_modules/
 .pnp.js
 vendor/
 
+# Artemis engine — cloned into ./artemis by scripts/up.sh (it's a separate upstream repo)
+/artemis/
+
 # Python
 __pycache__/
 *.py[cod]

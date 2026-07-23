@@ -423,6 +423,61 @@ organizations at scale. The four proposals below map to the challenge goals.
       with a deterministic template fallback
 - [ ] _(stretch)_ Re-scan to confirm fixes and send reminders
 
+## TBD | Future Proposed Direction
+
+_Still TBD — a direction we're proposing, not a commitment._
+
+The direction for SafetyRoutes is an **ephemeral internal probe**, not a service an
+organization has to host and babysit. The whole stack — the app, its database, and its
+three checks: **Artemis** (website), **Trivy** (server packages), and **application
+vulnerability reporting** (declared software matched to mitre-explorer) — is meant to
+ship as one self-contained bundle you bring up *inside* the network you want to check: a
+VM image, or a single `docker compose up`. It scans from the inside, writes the
+plain-language report, and is then shut down. Nothing is left running, nothing stays
+exposed, and no findings persist once the probe is destroyed.
+
+That posture is deliberate. An appliance that only exists for the length of an
+assessment has almost no attack surface and no data-at-rest to protect — which is why
+the current build has no login and keeps all state in a disposable database. You spin it
+up, you get the report, you tear it down.
+
+## Get everything running (one command)
+
+New here — or handing this to an AI agent to set up? This is the whole thing: it clones and starts
+**Artemis** (the website engine), builds and starts the **SafetyRoutes app + database**, runs the
+bundled **Trivy** scanner on request, and wires them together. The only thing you might add by hand
+is an optional **Gemini API key**.
+
+**Prerequisites:** Docker (with the Compose v2 plugin) and git. Then:
+
+```bash
+git clone https://github.com/PerIPan/SafetyRoutes && cd SafetyRoutes
+make up
+```
+
+`make up` runs [`scripts/up.sh`](scripts/up.sh), which:
+
+1. creates `.env` from [`.env.example`](.env.example) — the one value worth adding is `GEMINI_API_KEY`
+   (optional; without it the report uses a built-in template);
+2. clones **Artemis** into `./artemis` and starts it via its own supported path, wiring a matching API
+   token automatically (first run pulls **~8 GB** of images + nuclei templates — give it several minutes);
+3. builds and starts the **SafetyRoutes app + Postgres** and waits until `http://localhost:3000` is live.
+
+Then:
+
+```bash
+make seed          # optional: load the sample report at /demo
+make scan-server   # run the bundled Trivy scan → reports/ (upload it in the wizard)
+make down          # stop everything (make down ARGS=-v also wipes the database)
+```
+
+No `make`? Run the scripts directly: `./scripts/up.sh`, `./scripts/scan-server.sh`, `./scripts/down.sh`.
+Only need the server-package and other-software tiers (no website scanning)? Skip the heavy engine with
+`SKIP_ARTEMIS=1 ./scripts/up.sh`.
+
+The sections below explain each piece and the manual paths — useful if you want to run only part of the
+stack or understand what `make up` automates.
+
 ## Quick start
 
 Fastest path to a running app with a **sample report** — no Artemis or API key needed:
@@ -440,6 +495,67 @@ npm run dev                                              # http://localhost:3000
 Open **http://localhost:3000/demo** for a seeded report (the AI summary falls back to the built-in
 template until you add `GEMINI_API_KEY`). To run **real checks**, add `GEMINI_API_KEY` and set up
 Artemis — see *"Getting started"* and *"Setting up the scanner"* below.
+
+## Run it in Docker (build the whole app)
+
+This is the recommended path — an AI agent or a person can run it end-to-end with no code edits.
+The repo-root [`compose.yaml`](compose.yaml) builds the app from [`web/Dockerfile`](web/Dockerfile),
+starts it with the bundled Postgres, and is **pre-wired** with working defaults: the Artemis
+endpoint and token, and scanning opened to any consented target. The only thing you may want to add
+is a Gemini API key.
+
+**Deploy from a fresh clone — run these in order:**
+
+```bash
+# 1. Get the code
+git clone https://github.com/PerIPan/SafetyRoutes && cd SafetyRoutes
+
+# 2. Create the config file (every value already has a working default)
+cp .env.example .env
+#    → OPTIONAL: to turn on the AI summary, open .env and paste your key after  GEMINI_API_KEY=
+#      Get one free at https://aistudio.google.com/apikey . Skip this and the app uses a template.
+
+# 3. Build + start the app and database
+docker compose up --build          # → http://localhost:3000   (DB schema is applied on boot)
+
+# 4. OPTIONAL: load the sample report at /demo
+docker compose exec app npm run db:seed
+```
+
+Tear down with `docker compose down` (add `-v` to also wipe the database).
+
+**Server-package scan (bundled Trivy).** Trivy ships in the stack as an opt-in service, so the
+probe carries its own scanner. Run it on demand:
+
+```bash
+docker compose --profile scan run --rm trivy
+```
+
+It downloads the latest vulnerability DB (cached in a volume between runs), scans the host
+filesystem read-only, and writes `reports/sr-trivy-report.json`. Upload that file in the wizard's
+**Server packages** step, where it's enriched against **mitre-explorer** (KEV / EPSS / plain
+language) — mitre-explorer stays an external API so CVE data is always current. To scan a container
+image instead of the host, override the command:
+
+```bash
+docker compose --profile scan run --rm trivy image --format json --output /reports/img.json <IMAGE>
+```
+
+Auto-push (the collector posting straight to the app, no manual upload) needs the per-org ingest
+token — that token wiring is the next step, deliberately left out for now.
+
+**What works out of the box** (no config needed): the app, its database, the `/demo` report, the
+**server-packages** tier (bundled Trivy), and the **other-software** tier — both enriched live via
+mitre-explorer. Scanning is **open by default** (`SCAN_ALLOW_ANY=true`), so any consented target you
+enter is accepted; the SSRF / private-IP guard still blocks internal and cloud-metadata addresses. To
+lock scanning back down, set `SCAN_ALLOW_ANY=false` and list your domains in `SCAN_ALLOWLIST`.
+
+**To enable the website tier**, stand up **Artemis** on the same host (see *"Setting up the scanner"*).
+`compose.yaml` already points the app at `http://host.docker.internal:5000` with the token
+`safetyroutes-dev-token` — just set that **same token** as Artemis's `API_TOKEN` and the two connect
+with no further wiring. The app reaches Artemis's REST API over `host.docker.internal` and its nuclei
+container over the mounted Docker socket. Folding Artemis into this one-command bring-up is part of
+the *TBD | Future Proposed Direction* above.
 
 ## Getting started
 
@@ -459,7 +575,7 @@ npm install
 docker compose -f ../infra/docker-compose.yml up -d db   # bundled Postgres on :5433 (skip if you use your own)
 # create web/.env.local with:
 #   DATABASE_URL=postgres://…@localhost:5433/safetyroutes
-#   ARTEMIS_API_URL=http://localhost:5001      # the Artemis you set up below
+#   ARTEMIS_API_URL=http://localhost:5000      # the Artemis you set up below
 #   ARTEMIS_API_TOKEN=…                         # from Artemis's .env (API_TOKEN)
 #   MITRE_BASE_URL=https://mitre-explorer.org
 #   SCAN_ALLOWLIST=example.org,test.org         # domains you're authorized to scan (CSV)
@@ -496,21 +612,25 @@ Desktop → Settings → Resources).
 ```bash
 git clone https://github.com/CERT-Polska/Artemis && cd Artemis
 cp env.example .env
-# edit .env and set (at minimum):
-#   FRONTEND_USERNAME=admin          # required, or it won't start
-#   FRONTEND_PASSWORD=<choose one>
-#   API_TOKEN=<note this value>      # SafetyRoutes uses it below
+# edit .env and set (these values match SafetyRoutes' pre-wired defaults, so nothing else to change):
+#   FRONTEND_USERNAME=admin              # required, or it won't start
+#   FRONTEND_PASSWORD=safetyroutes
+#   API_TOKEN=safetyroutes-dev-token     # MUST match ARTEMIS_API_TOKEN in SafetyRoutes' .env
 ./scripts/start --mode=development   # builds + starts the Karton modules via Docker Compose
 ```
 
+> Using the exact values above means SafetyRoutes connects with **no further configuration** — its
+> `compose.yaml` already expects `safetyroutes-dev-token`. Choose your own token instead? Just set
+> the same value for `ARTEMIS_API_TOKEN` in SafetyRoutes' `.env`.
+
 First run pulls images and the ~13 K nuclei templates — give it a few minutes. The Artemis UI
-is then at **http://localhost:5001** (log in with the `FRONTEND_*` creds). Confirm the workers are
+is then at **http://localhost:5000** (log in with the `FRONTEND_*` creds). Confirm the workers are
 up: `docker ps | grep karton`.
 
 **3 — Point SafetyRoutes at it** — in `web/.env.local`:
 
 ```
-ARTEMIS_API_URL=http://localhost:5001
+ARTEMIS_API_URL=http://localhost:5000
 ARTEMIS_API_TOKEN=<the API_TOKEN from Artemis's .env>
 ```
 
@@ -520,7 +640,7 @@ ARTEMIS_API_TOKEN=<the API_TOKEN from Artemis's .env>
 > if `docker` isn't at `/opt/homebrew/bin/docker`) in `web/.env.local`.
 
 **Ports used** (make sure they're free before starting): `3000` app · `5433` bundled Postgres ·
-`5001` Artemis UI + API · `4280` the DVWA test target. Artemis's Karton workers and Redis stay on
+`5000` Artemis UI + API · `4280` the DVWA test target. Artemis's Karton workers and Redis stay on
 its own internal Docker network.
 
 **Built-in test target (DVWA).** The wizard's website step has a "use the built-in DVWA test site"
@@ -597,7 +717,7 @@ Everything runs locally, so you can watch each moving part while a check is in f
 | Piece | Watch it at |
 |-------|-------------|
 | **SafetyRoutes app** | `http://localhost:3000` — the report page (`/report/<id>`) updates live as each source finishes; the `npm run dev` terminal logs every tier and audit event |
-| **Artemis** (website engine) | Its own web UI at **`http://localhost:5001`** (log in with your `FRONTEND_*` creds) — watch analyses and per-task progress in real time |
+| **Artemis** (website engine) | Its own web UI at **`http://localhost:5000`** (log in with your `FRONTEND_*` creds) — watch analyses and per-task progress in real time |
 | **Karton workers** (under Artemis) | `docker ps \| grep karton` to confirm they're up; `docker logs -f <container>` to tail a module |
 | **Trivy** | Collector-driven — watch the collector log (`/var/log/sr-collector.log`) and `GET /api/inbox/status` (is a report waiting). If you run `trivy server`, `curl <host>:4954/healthz` and `/version` |
 | **Postgres** (app DB) | The live tables: `scans`, `findings`, `scan_audit`, `trivy_inbox`, `mitre_cache` |
@@ -620,7 +740,7 @@ psql "$DATABASE_URL" -c \
 ```
 
 The app DB is the Compose `db` on `:5433` (or whatever `DATABASE_URL` points at). Trivy itself has
-**no results dashboard** — the report page and `scan_audit` are the closest thing; Artemis's `:5001`
+**no results dashboard** — the report page and `scan_audit` are the closest thing; Artemis's `:5000`
 UI is where you watch the website scan actually run.
 
 ## Responsible use

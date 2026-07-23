@@ -1,0 +1,62 @@
+# SafetyRoutes — build and run the app + its database in one command.
+#   docker compose up --build      bring the stack up (app on http://localhost:3000)
+#   docker compose down            stop it   (add -v to also wipe the database)
+#
+# The website tier additionally needs Artemis running on this host (a separate ~8 GB
+# Docker stack — see "Setting up the scanner (Docker + Artemis)"); the server-packages
+# and other-software tiers work without it. Config beyond the bundled DB (Artemis,
+# Gemini, scan allowlist) is intentionally left out for now — the app degrades
+# gracefully and the /demo report still renders.
+include:
+  - infra/docker-compose.yml          # bundled Postgres 16 (service: db)
+
+services:
+  app:
+    build: ./web
+    depends_on:
+      db:
+        condition: service_healthy
+    # All values default to a working config; override any of them in a repo-root .env
+    # (copy .env.example → .env). The app runs even with no .env present.
+    environment:
+      # Postgres — service name, not localhost:5433 (in-container)
+      DATABASE_URL: ${DATABASE_URL:-postgres://safetyroutes:safetyroutes@db:5432/safetyroutes}
+      # Website scanner (Artemis on the host). Token must match Artemis's own API_TOKEN.
+      ARTEMIS_API_URL: ${ARTEMIS_API_URL:-http://host.docker.internal:5000}
+      ARTEMIS_API_TOKEN: ${ARTEMIS_API_TOKEN:-safetyroutes-dev-token}
+      # in-container the Docker CLI is on PATH (the host's Homebrew path doesn't exist here)
+      DOCKER_BIN: ${DOCKER_BIN:-docker}
+      # Scan authorization — open by default (SSRF / private-IP guard still applies). Re-lock for production.
+      SCAN_ALLOW_ANY: ${SCAN_ALLOW_ANY:-true}
+      SCAN_ALLOWLIST: ${SCAN_ALLOWLIST:-}
+      # AI business-impact summary — paste your key in .env (blank = built-in template)
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-flash-latest}
+    ports:
+      - "3000:3000"
+    # reach Artemis's REST API + `docker exec` its nuclei container, both running on the host
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+
+  # Bundled server-package scanner. Opt-in (not started by `docker compose up`); run on demand:
+  #   docker compose --profile scan run --rm trivy
+  # It scans the host filesystem (mounted read-only) and writes a JSON report to ./reports/,
+  # which you then upload in the wizard's "Server packages" step. Trivy fetches its latest
+  # vulnerability DB on run (cached in the named volume). To scan a container image instead,
+  # override the command, e.g.:  ... run --rm trivy image --format json --output /reports/img.json <IMAGE>
+  # mitre-explorer stays an external API for live CVE enrichment (KEV / EPSS / plain language).
+  trivy:
+    image: aquasec/trivy:latest
+    profiles: ["scan"]
+    volumes:
+      - trivy-cache:/root/.cache/trivy          # persist the downloaded vuln DB between runs
+      - ./reports:/reports                       # JSON report lands here (gitignored) for upload
+      - /:/host:ro                               # the probe's target: the host, read-only
+    command: >
+      fs --scanners vuln --format json
+      --output /reports/sr-trivy-report.json /host
+
+volumes:
+  trivy-cache:
