@@ -441,6 +441,16 @@ assessment has almost no attack surface and no data-at-rest to protect — which
 the current build has no login and keeps all state in a disposable database. You spin it
 up, you get the report, you tear it down.
 
+Further out, the probe could move from *explaining* fixes to *proposing* them. Today the
+AI layer (Google Gemini) writes a plain-language summary; a future version could hand the
+findings to a purpose-built vulnerability-patching agent such as **Google CodeMender** to
+draft the actual fixes — a patched config, an updated dependency, a corrected header — for
+a human to review and apply. For organizations that can't send anything to an external
+service, the same step could run on a **bundled, locally-trained model** shipped inside the
+probe, so the fixing happens entirely within the network and disappears when the probe is
+torn down. Either way the principle holds: the probe suggests, a person decides — no
+unattended changes to a production system.
+
 ## Get everything running (one command)
 
 New here — or handing this to an AI agent to set up? This is the whole thing: it clones and starts
