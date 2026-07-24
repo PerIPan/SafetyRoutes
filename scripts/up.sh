@@ -83,8 +83,11 @@ log "Building + starting the SafetyRoutes app and database …"
 docker compose up -d --build
 
 log "Waiting for the app on http://localhost:3000 …"
+# Probe the landing page, NOT /demo: on a fresh clone the schema is migrated but not seeded, so
+# /demo legitimately 307-redirects to /new — which used to fail this gate and abort a healthy
+# bring-up. `/` renders without any database rows, so a 200 here means "the app is serving".
 for i in $(seq 1 40); do
-  code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/demo || true)
+  code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/ || true)
   [ "$code" = "200" ] && { ok "App is up."; break; }
   [ "$i" = 40 ] && die "The app didn't answer on :3000. Logs: docker compose logs app"
   sleep 3

@@ -18,6 +18,16 @@ export interface InboxReport {
 }
 
 type Row = Record<string, unknown>;
+
+/** pg hands back a JS Date for timestamptz; `String(date)` yields a locale/TZ-dependent
+ *  "Sat Jul 25 2026 00:37:52 GMT+0200 (…)" — not something a JSON API should emit. Normalize to
+ *  ISO-8601 so `/api/inbox/status` and the wizard's relative-time rendering parse it unambiguously. */
+function toIso(v: unknown): string {
+  if (v instanceof Date) return v.toISOString();
+  const d = new Date(String(v));
+  return Number.isNaN(d.getTime()) ? String(v) : d.toISOString();
+}
+
 function rowToInbox(r: Row): InboxReport {
   return {
     id: r.id as string,
@@ -28,7 +38,7 @@ function rowToInbox(r: Row): InboxReport {
     bytes: r.bytes as number,
     resultCount: (r.result_count as number | null) ?? null,
     vulnCount: (r.vuln_count as number | null) ?? null,
-    receivedAt: String(r.received_at),
+    receivedAt: toIso(r.received_at),
   };
 }
 
@@ -76,6 +86,9 @@ export async function verifyIngestToken(presented: string | null | undefined): P
 
 /** Count Results[]/Vulnerabilities[] cheaply (for setup-panel display + structural caps). */
 export function countTrivy(json: unknown): { resultCount: number; vulnCount: number } {
+  // Guard non-objects up front, like looksLikeTrivy does: the parameter is `unknown` and
+  // `JSON.parse('null')` is valid JSON, so property access here must never be the thing that throws.
+  if (!json || typeof json !== 'object') return { resultCount: 0, vulnCount: 0 };
   const results = (json as { Results?: unknown }).Results;
   if (!Array.isArray(results)) return { resultCount: 0, vulnCount: 0 };
   let vulnCount = 0;

@@ -29,6 +29,18 @@ services:
       # Scan authorization — open by default (SSRF / private-IP guard still applies). Re-lock for production.
       SCAN_ALLOW_ANY: ${SCAN_ALLOW_ANY:-true}
       SCAN_ALLOWLIST: ${SCAN_ALLOWLIST:-}
+      # Internal hosts allowed to bypass the allowlist + SSRF guard (the bundled DVWA test target).
+      # Set to an empty string on any deployed instance.
+      INTERNAL_SCAN_HOSTS: ${INTERNAL_SCAN_HOSTS:-dvwa}
+      # Built-in DVWA test target. The code default (127.0.0.1:4280) is for running the app on the
+      # HOST via `npm run dev`; in a container that loopback is the container itself, so the active
+      # DVWA demo could never reach it. Here we address DVWA by container name — connect it to this
+      # stack's network first (see the README's "Built-in test target (DVWA)").
+      DVWA_HOST_URL: ${DVWA_HOST_URL:-http://dvwa}
+      # CVE knowledge layer (external API — live KEV / EPSS / plain-language enrichment).
+      MITRE_BASE_URL: ${MITRE_BASE_URL:-https://mitre-explorer.org}
+      # The nuclei container the website vuln scan shells into (`docker exec`).
+      NUCLEI_CONTAINER: ${NUCLEI_CONTAINER:-artemis-karton-nuclei-1}
       # AI business-impact summary — paste your key in .env (blank = built-in template)
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-flash-latest}

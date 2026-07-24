@@ -19,7 +19,7 @@ Statuses below reflect what's shipped vs planned.
 ### Server packages tier
 - [x] Trivy JSON report upload → MITRE Explorer enrichment (severity re-derived; KEV / EPSS / CVSS)
 - [x] Untrusted-upload hardening (size cap, shape validation, dedupe, enrich-call cap)
-- [ ] **Trivy auto-collect (push/inbox)** — host runs `trivy fs /` on cron & pushes; wizard adopts the waiting report. **Reviewed, not built** → see [docs/trivy-auto-collect-todo.md](docs/trivy-auto-collect-todo.md)
+- [x] **Trivy auto-collect (push/inbox)** — host runs `trivy fs /` on cron & pushes; wizard adopts the waiting report automatically → see [docs/trivy-auto-collect-todo.md](docs/trivy-auto-collect-todo.md)
 
 ### Other software tier
 - [x] Manual product + version entry (version mandatory) → MITRE Explorer CVE lookup
@@ -31,19 +31,8 @@ Statuses below reflect what's shipped vs planned.
 
 ---
 
-## 🔜 Planned
-
-### 1. Trivy auto-collect (push/inbox)  — design reviewed, ready to build
-Host's Trivy runs on its own schedule and **pushes** the report so it's "waiting" when the
-non-technical user runs the wizard. Full phased plan + folded-in architect/security findings:
-**[docs/trivy-auto-collect-todo.md](docs/trivy-auto-collect-todo.md)**.
-- [ ] Phase 0 — prereq migration: `trivy_uploads.idempotency_key` → `UNIQUE(scan_id, idempotency_key)`
-- [ ] Phase 1 — `organizations.ingest_token` + append-only `trivy_inbox` + `POST /api/ingest/trivy` (Bearer, fail-closed, ≤8 MB, rate-limited) + collector script
-- [ ] Phase 2 — wizard auto-adoption (copy blob → **non-destructive merge**; staleness surfaced; manual upload fallback)
-- [ ] Phase 3 — "Connect your server" setup panel + README "Automatic server scanning"
-
-### 2. Gemini business-impact report  — design approved (spec written), building now
-**Revamped approach** (was local Claude): deterministic pre-classifier → **Google Gemini**
+### AI business-impact summary — shipped
+**Approach** (was local Claude): deterministic pre-classifier → **Google Gemini**
 (`gemini-flash-latest`, API) → grounded business-impact summary at the **top** of the report,
 tailored via 3 optional org-context wizard fields. Deterministic template = fallback. Salvages
 dev's scaffolding onto `main` (no branching), drops Ollama, keeps the printable auth page.
@@ -60,5 +49,20 @@ Full design + folded-in architect/ai-engineer review:
 
 ---
 
-_Detailed, reviewed sub-plan lives alongside this file in `docs/`. Keep this list as the
+## 🔜 Planned
+
+- [ ] **Re-scan to confirm fixes + send reminders** — verify a finding is actually resolved, mark it
+      fixed, and nudge on the ones still open. The last piece of the bootcamp brief still outstanding.
+- [ ] **Per-host inbox grain** — `trivy_inbox` currently takes "newest wins" per org; fold in
+      `DISTINCT ON (source_host)` once more than one server pushes.
+- [ ] **Multi-tenant hardening** — real auth in front of `/api/inbox/status` (it returns the org's
+      standing ingest token to any same-origin caller, which is fine only for a local single-org POC),
+      plus a digest-column token lookup instead of the single-org compare.
+- [ ] **Reproducible image builds** — sync the lockfile and switch the Dockerfile to `npm ci`.
+- [ ] **Test coverage** — the DB-backed modules (`scans.ts`, `findings.ts`, `tiers/*`) have no tests;
+      they need a throwaway-Postgres fixture.
+
+---
+
+_Detailed, reviewed sub-plans live alongside this file in `docs/`. Keep this list as the
 single-glance roadmap; check items off as they ship._

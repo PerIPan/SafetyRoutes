@@ -11,7 +11,10 @@
 import { spawn } from 'node:child_process';
 import { isInternalScanHost } from './net-guard';
 
-const DOCKER_BIN = process.env.DOCKER_BIN || '/opt/homebrew/bin/docker';
+// Resolved via PATH so this works on Linux, in-container, and on macOS alike. If your Next process
+// has no `docker` on PATH (e.g. an IDE launched from Finder on macOS, which skips the login shell),
+// set DOCKER_BIN to the absolute path — e.g. /opt/homebrew/bin/docker.
+const DOCKER_BIN = process.env.DOCKER_BIN || 'docker';
 const NUCLEI_CONTAINER = process.env.NUCLEI_CONTAINER || 'artemis-karton-nuclei-1';
 
 // Internal scan targets (e.g. the bundled DVWA test app) live on the scanner's Docker network and

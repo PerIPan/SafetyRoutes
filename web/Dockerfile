@@ -19,7 +19,7 @@ ENV NODE_ENV=production
 # so the runtime needs the Docker CLI; compose mounts the host's Docker socket in.
 RUN apk add --no-cache docker-cli
 COPY --from=build /app/.next ./.next
-COPY --from=build /app/public ./public
+# (no ./public — the app serves no static files from it; the favicon is app/icon.svg)
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/package.json ./package.json
 COPY --from=build /app/next.config.ts ./next.config.ts

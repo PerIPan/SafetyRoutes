@@ -1,4 +1,16 @@
-# SafetyRoutes — todo (vertical slices, post-review)
+# SafetyRoutes — original build plan (HISTORICAL — superseded)
+
+> [!NOTE]
+> **This is the day-1 build plan, kept for provenance. The unchecked boxes below are how the work
+> was scoped at the start, not what is left to do — Slices 0–4 and the cross-cutting and
+> safety-gate items all shipped.** For the current state of the project see
+> **[TODO.md](../TODO.md)** (the single-glance roadmap) and the root
+> [README](../README.md).
+>
+> Items from this plan that were deliberately **not** carried into the build: domain-ownership
+> verification by DNS TXT / `.well-known` (the recorded-consent allowlist covers it instead),
+> gitleaks in CI, data retention/purge, a real PDF pipeline (print CSS is used), and
+> auth / multi-org — the last three are tracked in [TODO.md](../TODO.md).
 
 > Build end-to-end slices, not layers. Demo-safe from Slice 0. Artemis (Slice 4) starts in
 > parallel on day 1 and merges only when working. See `IMPLEMENTATION_PLAN.md`.

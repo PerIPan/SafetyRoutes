@@ -1,8 +1,14 @@
-# SafetyRoutes — overnight build status (morning update)
+# SafetyRoutes — build log (HISTORICAL — snapshot of 30 June 2026)
 
-**TL;DR:** The app is built and running locally with **all three tiers wired and working**.
-Nothing has been pushed (local commits only, per your instruction). Agent reviews are running.
-A real **authe.org website scan via Artemis is in progress** — check its report this morning.
+> [!NOTE]
+> **This is a point-in-time working log from the bootcamp build, kept for provenance.** Statements
+> below such as "nothing has been pushed" and "scan in progress" were true on 30 June 2026 and are
+> not true now — the work described here is merged and pushed. For the current state see
+> **[TODO.md](../TODO.md)** and the root [README](../README.md).
+
+**TL;DR (as of 30 June 2026):** The app is built and running locally with **all three tiers wired
+and working**. Nothing has been pushed (local commits only, per your instruction). Agent reviews are
+running. A real **authe.org website scan via Artemis is in progress**.
 
 ---
 

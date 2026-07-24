@@ -551,21 +551,24 @@ image instead of the host, override the command:
 docker compose --profile scan run --rm trivy image --format json --output /reports/img.json <IMAGE>
 ```
 
-Auto-push (the collector posting straight to the app, no manual upload) needs the per-org ingest
-token — that token wiring is the next step, deliberately left out for now.
+Prefer not to upload anything by hand? The collector can **push** its report straight to the app on
+a schedule, so a fresh one is always waiting when someone runs the wizard — see *"Automatic server
+scanning"* below for the token and the one-time install.
 
-**What works out of the box** (no config needed): the app, its database, the `/demo` report, the
-**server-packages** tier (bundled Trivy), and the **other-software** tier — both enriched live via
-mitre-explorer. Scanning is **open by default** (`SCAN_ALLOW_ANY=true`), so any consented target you
-enter is accepted; the SSRF / private-IP guard still blocks internal and cloud-metadata addresses. To
-lock scanning back down, set `SCAN_ALLOW_ANY=false` and list your domains in `SCAN_ALLOWLIST`.
+**What works out of the box** (no config needed): the app, its database, the **server-packages**
+tier (bundled Trivy), and the **other-software** tier — both enriched live via mitre-explorer.
+(`/demo` needs step 4 above: it redirects to the wizard until the sample data is seeded.)
+
+Scanning is **open by default** (`SCAN_ALLOW_ANY=true`), so any consented target you enter is
+accepted; the SSRF / private-IP guard still blocks internal and cloud-metadata addresses. To lock
+scanning back down, set `SCAN_ALLOW_ANY=false` and list your domains in `SCAN_ALLOWLIST`.
 
 **To enable the website tier**, stand up **Artemis** on the same host (see *"Setting up the scanner"*).
 `compose.yaml` already points the app at `http://host.docker.internal:5000` with the token
 `safetyroutes-dev-token` — just set that **same token** as Artemis's `API_TOKEN` and the two connect
 with no further wiring. The app reaches Artemis's REST API over `host.docker.internal` and its nuclei
-container over the mounted Docker socket. Folding Artemis into this one-command bring-up is part of
-the *TBD | Future Proposed Direction* above.
+container over the mounted Docker socket. To have all of that done for you — clone Artemis, set a
+matching token, start both stacks — use `make up` (see *"Get everything running"* above).
 
 ## Getting started
 
@@ -646,8 +649,9 @@ ARTEMIS_API_TOKEN=<the API_TOKEN from Artemis's .env>
 
 > **Note:** the website vuln scan runs `nuclei -as` via `docker exec` on Artemis's nuclei
 > container (default `artemis-karton-nuclei-1`), so SafetyRoutes must run on the **same host**
-> with Docker access. If your container name differs, set `NUCLEI_CONTAINER` (and `DOCKER_BIN`
-> if `docker` isn't at `/opt/homebrew/bin/docker`) in `web/.env.local`.
+> with Docker access. If your container name differs, set `NUCLEI_CONTAINER` in `web/.env.local`.
+> The `docker` binary is resolved on `PATH`; if your Next process doesn't have it there (e.g. an IDE
+> launched from Finder on macOS, which skips the login shell), set `DOCKER_BIN` to its full path.
 
 **Ports used** (make sure they're free before starting): `3000` app · `5433` bundled Postgres ·
 `5000` Artemis UI + API · `4280` the DVWA test target. Artemis's Karton workers and Redis stay on
@@ -672,13 +676,24 @@ docker run -d --name dvwa --network artemis_default -e DB_SERVER=dvwa-db \
 > Run DVWA standalone (no `dvwa-db`) and every page dies with `mysqli … Connection refused` — that
 > empty result is the #1 DVWA gotcha. Give MariaDB ~20 s to start before the first scan.
 
-DVWA is reachable **in-container** at `http://dvwa` (what nuclei uses) and on the **host** at
-`http://127.0.0.1:4280` (what the active demo uses — set `DVWA_HOST_URL` to change it). Because
-DVWA's lessons are auth-gated, ticking the box runs an **active demo scan** (`lib/dvwa-scan.ts`): it
-logs in as `admin/password`, creates/seeds the DB, sets the security level to *low*, and confirms
-DVWA's signature flaws — SQL injection, OS command injection, reflected XSS, file inclusion, and the
-default admin password — as **Confirmed** findings. This active testing runs **only** against the
-bundled DVWA host.
+**Reaching DVWA depends on where the app runs.** Nuclei always reaches it in-container by name
+(`http://dvwa`). The *active demo scan* runs in the app process, so it needs its own route, set via
+`DVWA_HOST_URL`:
+
+- **App on the host** (`npm run dev`) — the published port works as-is:
+  `DVWA_HOST_URL=http://127.0.0.1:4280` (the code default).
+- **App in Docker** (`docker compose up`) — that loopback is the *container itself*, so connect DVWA
+  to the app's network once and address it by name (already the compose default):
+
+  ```bash
+  docker network connect safetyroutes_default dvwa
+  ```
+
+Because DVWA's lessons are auth-gated, ticking the box runs an **active demo scan**
+(`lib/dvwa-scan.ts`): it logs in as `admin/password`, creates/seeds the DB, sets the security level
+to *low*, and confirms DVWA's signature flaws — SQL injection, OS command injection, reflected XSS,
+file inclusion, and the default admin password — as **Confirmed** findings. This active testing runs
+**only** against the bundled DVWA host.
 
 The scanner allows this one internal host by design (`INTERNAL_SCAN_HOSTS`, default `dvwa`) — it
 bypasses the allowlist + SSRF guard, so keep it set to your own test containers only, and unset it on
@@ -760,4 +775,9 @@ own or have explicit written permission to test. Unauthorized scanning may be il
 
 ## License
 
-To be determined.
+[BSD 3-Clause](LICENSE) — the same license as [Artemis](https://github.com/CERT-Polska/Artemis), the
+scanning engine at its core.
+
+The tools SafetyRoutes orchestrates keep their own licenses: **Artemis** (BSD-3-Clause), **Nuclei**
+(MIT), and **Trivy** (Apache-2.0). `mitre-explorer.org` and the Google Gemini API are external
+services used over the network, governed by their own terms.
